@@ -1,0 +1,336 @@
+version: 2
+
+sources:
+  - name: claimwatch_raw
+    description: >
+      Raw synthetic source extracts loaded by scripts/load_bigquery.py (BigQuery) or
+      scripts/load_duckdb.py (DuckDB). All columns are nullable so defective source
+      records land in the warehouse and are detected downstream rather than rejected at load.
+    schema: "{{ env_var('CLAIMWATCH_RAW_DATASET', 'claimwatch_raw') }}"
+    tables:
+      - name: raw_customers
+        description: Customer master extract from the policy administration system. One row per extracted customer record.
+        meta:
+          source_system: POLICY_ADMIN
+        columns:
+          - name: customer_id
+            description: "Customer natural key"
+          - name: first_name
+            description: "Customer first name (synthetic)"
+          - name: last_name
+            description: "Customer last name (synthetic)"
+          - name: date_of_birth
+            description: "Customer date of birth (synthetic)"
+          - name: email
+            description: "Contact email (synthetic)"
+          - name: phone
+            description: "Contact phone (synthetic)"
+          - name: street_address
+            description: "Mailing street address (synthetic)"
+          - name: city
+            description: "Mailing city (synthetic)"
+          - name: state_code
+            description: "Two-letter state code; casing not standardized"
+          - name: postal_code
+            description: "Five-digit ZIP code"
+          - name: customer_since
+            description: "Date the customer relationship began"
+          - name: _source_system
+            description: "Operational system the record was extracted from"
+          - name: _source_record_id
+            description: "Unique identifier of the extracted row (one per raw row)"
+            data_tests:
+              - unique
+              - not_null
+          - name: _batch_id
+            description: "Monthly extract batch identifier (BATCH-YYYY-MM)"
+            data_tests:
+              - not_null
+          - name: _extracted_at
+            description: "Timestamp the source system extract was produced"
+            data_tests:
+              - not_null
+          - name: _ingested_at
+            description: "Timestamp the row was loaded to the warehouse"
+            data_tests:
+              - not_null
+      - name: raw_policies
+        description: Policy term extract from the policy administration system. One row per policy term.
+        meta:
+          source_system: POLICY_ADMIN
+        columns:
+          - name: policy_id
+            description: "Policy term natural key"
+          - name: policy_number
+            description: "Customer-facing policy number"
+          - name: customer_id
+            description: "Named insured customer"
+          - name: product_code
+            description: "PERSONAL_AUTO or HOMEOWNERS"
+          - name: state_code
+            description: "Rating state"
+          - name: effective_date
+            description: "Policy term effective date (inclusive)"
+          - name: expiration_date
+            description: "Policy term expiration date (exclusive)"
+          - name: term_months
+            description: "Policy term length in months"
+          - name: written_premium
+            description: "Written premium for the term"
+          - name: issued_at
+            description: "Timestamp the policy term was issued"
+          - name: _source_system
+            description: "Operational system the record was extracted from"
+          - name: _source_record_id
+            description: "Unique identifier of the extracted row (one per raw row)"
+            data_tests:
+              - unique
+              - not_null
+          - name: _batch_id
+            description: "Monthly extract batch identifier (BATCH-YYYY-MM)"
+            data_tests:
+              - not_null
+          - name: _extracted_at
+            description: "Timestamp the source system extract was produced"
+            data_tests:
+              - not_null
+          - name: _ingested_at
+            description: "Timestamp the row was loaded to the warehouse"
+            data_tests:
+              - not_null
+      - name: raw_policy_coverages
+        description: Coverages written on each policy term, with modeled limits and deductibles.
+        meta:
+          source_system: POLICY_ADMIN
+        columns:
+          - name: coverage_id
+            description: "Policy coverage natural key"
+          - name: policy_id
+            description: "Policy term the coverage belongs to"
+          - name: coverage_code
+            description: "Coverage type code (see ref_coverage_types)"
+          - name: limit_amount
+            description: "Per-occurrence limit; null when no modeled limit"
+          - name: deductible_amount
+            description: "Deductible; null when not applicable"
+          - name: coverage_premium
+            description: "Premium allocated to the coverage"
+          - name: _source_system
+            description: "Operational system the record was extracted from"
+          - name: _source_record_id
+            description: "Unique identifier of the extracted row (one per raw row)"
+            data_tests:
+              - unique
+              - not_null
+          - name: _batch_id
+            description: "Monthly extract batch identifier (BATCH-YYYY-MM)"
+            data_tests:
+              - not_null
+          - name: _extracted_at
+            description: "Timestamp the source system extract was produced"
+            data_tests:
+              - not_null
+          - name: _ingested_at
+            description: "Timestamp the row was loaded to the warehouse"
+            data_tests:
+              - not_null
+      - name: raw_claims
+        description: Claim header extract from claims management. Latest state of each claim; may contain re-sent (duplicate) records and defective values.
+        meta:
+          source_system: CLAIMS_MGMT
+        columns:
+          - name: claim_id
+            description: "Claim natural key"
+          - name: claim_number
+            description: "Customer-facing claim number"
+          - name: policy_id
+            description: "Policy term the claim is filed under"
+          - name: coverage_id
+            description: "Policy coverage the claim is filed under"
+          - name: adjuster_id
+            description: "Assigned adjuster; null until assignment"
+          - name: loss_cause
+            description: "Cause of loss; casing not standardized"
+          - name: loss_date
+            description: "Date of loss"
+          - name: reported_date
+            description: "Date the claim was reported (first notice of loss)"
+          - name: closed_date
+            description: "Date the claim was last closed; null when not closed"
+          - name: claim_status
+            description: "Current claim status; casing not standardized"
+          - name: loss_state_code
+            description: "State where the loss occurred"
+          - name: loss_description
+            description: "Free-text loss description"
+          - name: _source_system
+            description: "Operational system the record was extracted from"
+          - name: _source_record_id
+            description: "Unique identifier of the extracted row (one per raw row)"
+            data_tests:
+              - unique
+              - not_null
+          - name: _batch_id
+            description: "Monthly extract batch identifier (BATCH-YYYY-MM)"
+            data_tests:
+              - not_null
+          - name: _extracted_at
+            description: "Timestamp the source system extract was produced"
+            data_tests:
+              - not_null
+          - name: _ingested_at
+            description: "Timestamp the row was loaded to the warehouse"
+            data_tests:
+              - not_null
+      - name: raw_claim_payments
+        description: Payment, expense, recovery, and void transactions from the payments system.
+        meta:
+          source_system: PAYMENTS
+        columns:
+          - name: payment_id
+            description: "Payment transaction natural key"
+          - name: claim_id
+            description: "Claim the payment applies to"
+          - name: payment_type
+            description: "INDEMNITY, EXPENSE, SUBROGATION_RECOVERY, SALVAGE_RECOVERY, VOID"
+          - name: cost_category
+            description: "LOSS or EXPENSE"
+          - name: amount
+            description: "Signed amount; recoveries and voids are negative"
+          - name: payment_date
+            description: "Date the payment was issued or recovery received"
+          - name: original_payment_id
+            description: "Payment reversed by a VOID transaction"
+          - name: payee_type
+            description: "Payee category"
+          - name: payment_method
+            description: "CHECK or ACH"
+          - name: _source_system
+            description: "Operational system the record was extracted from"
+          - name: _source_record_id
+            description: "Unique identifier of the extracted row (one per raw row)"
+            data_tests:
+              - unique
+              - not_null
+          - name: _batch_id
+            description: "Monthly extract batch identifier (BATCH-YYYY-MM)"
+            data_tests:
+              - not_null
+          - name: _extracted_at
+            description: "Timestamp the source system extract was produced"
+            data_tests:
+              - not_null
+          - name: _ingested_at
+            description: "Timestamp the row was loaded to the warehouse"
+            data_tests:
+              - not_null
+      - name: raw_claim_reserve_transactions
+        description: Case reserve changes (signed deltas) recorded in claims management.
+        meta:
+          source_system: CLAIMS_MGMT
+        columns:
+          - name: reserve_transaction_id
+            description: "Reserve transaction natural key"
+          - name: claim_id
+            description: "Claim the reserve applies to"
+          - name: transaction_type
+            description: "INITIAL, INCREASE, DECREASE, CLOSE, REOPEN"
+          - name: reserve_category
+            description: "Reserve category (LOSS only in this model)"
+          - name: amount
+            description: "Signed change to the outstanding case reserve"
+          - name: transaction_ts
+            description: "Timestamp the reserve change was recorded"
+          - name: _source_system
+            description: "Operational system the record was extracted from"
+          - name: _source_record_id
+            description: "Unique identifier of the extracted row (one per raw row)"
+            data_tests:
+              - unique
+              - not_null
+          - name: _batch_id
+            description: "Monthly extract batch identifier (BATCH-YYYY-MM)"
+            data_tests:
+              - not_null
+          - name: _extracted_at
+            description: "Timestamp the source system extract was produced"
+            data_tests:
+              - not_null
+          - name: _ingested_at
+            description: "Timestamp the row was loaded to the warehouse"
+            data_tests:
+              - not_null
+      - name: raw_claim_status_history
+        description: Claim status change events from claims management.
+        meta:
+          source_system: CLAIMS_MGMT
+        columns:
+          - name: status_history_id
+            description: "Status event natural key"
+          - name: claim_id
+            description: "Claim whose status changed"
+          - name: status
+            description: "Status entered - REPORTED, OPEN, IN_REVIEW, CLOSED, REOPENED"
+          - name: status_effective_ts
+            description: "Timestamp the status took effect"
+          - name: changed_by
+            description: "Adjuster ID or SYSTEM"
+          - name: _source_system
+            description: "Operational system the record was extracted from"
+          - name: _source_record_id
+            description: "Unique identifier of the extracted row (one per raw row)"
+            data_tests:
+              - unique
+              - not_null
+          - name: _batch_id
+            description: "Monthly extract batch identifier (BATCH-YYYY-MM)"
+            data_tests:
+              - not_null
+          - name: _extracted_at
+            description: "Timestamp the source system extract was produced"
+            data_tests:
+              - not_null
+          - name: _ingested_at
+            description: "Timestamp the row was loaded to the warehouse"
+            data_tests:
+              - not_null
+      - name: raw_adjusters
+        description: Adjuster roster from adjuster management.
+        meta:
+          source_system: ADJUSTER_MGMT
+        columns:
+          - name: adjuster_id
+            description: "Adjuster natural key"
+          - name: first_name
+            description: "Adjuster first name (synthetic)"
+          - name: last_name
+            description: "Adjuster last name (synthetic)"
+          - name: team
+            description: "Handling team"
+          - name: home_state_code
+            description: "Primary state handled"
+          - name: hire_date
+            description: "Hire date"
+          - name: authority_limit
+            description: "Payment authority limit"
+          - name: is_active
+            description: "Whether the adjuster is currently active"
+          - name: _source_system
+            description: "Operational system the record was extracted from"
+          - name: _source_record_id
+            description: "Unique identifier of the extracted row (one per raw row)"
+            data_tests:
+              - unique
+              - not_null
+          - name: _batch_id
+            description: "Monthly extract batch identifier (BATCH-YYYY-MM)"
+            data_tests:
+              - not_null
+          - name: _extracted_at
+            description: "Timestamp the source system extract was produced"
+            data_tests:
+              - not_null
+          - name: _ingested_at
+            description: "Timestamp the row was loaded to the warehouse"
+            data_tests:
+              - not_null

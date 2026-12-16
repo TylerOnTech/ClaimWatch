@@ -1,0 +1,73 @@
+name: bigquery-integration
+
+# Manual only. Loads the small `ci` profile into BigQuery, runs dbt against it,
+# and evaluates detection there. It does nothing unless the repository is
+# configured for keyless authentication (Workload Identity Federation):
+#   repository variables: CLAIMWATCH_GCP_PROJECT, GCP_WORKLOAD_IDENTITY_PROVIDER,
+#                         GCP_SERVICE_ACCOUNT (optional: CLAIMWATCH_BQ_LOCATION)
+# See docs/deployment.md. No service-account key is used or stored.
+on:
+  workflow_dispatch:
+    inputs:
+      create_raw_dataset:
+        description: Create the raw dataset if it does not exist
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  bigquery:
+    if: vars.CLAIMWATCH_GCP_PROJECT != '' && vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PROFILE: ci
+      CLAIMWATCH_DBT_TARGET: ci
+      CLAIMWATCH_GCP_PROJECT: ${{ vars.CLAIMWATCH_GCP_PROJECT }}
+      CLAIMWATCH_BQ_LOCATION: ${{ vars.CLAIMWATCH_BQ_LOCATION || 'US' }}
+      CLAIMWATCH_RAW_DATASET: claimwatch_ci_raw
+      CLAIMWATCH_DBT_DATASET: claimwatch_ci
+      CLAIMWATCH_BQ_MAX_BYTES_BILLED: "2000000000"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Install
+        run: make install
+
+      - name: Generate data
+        run: make data PROFILE=ci
+
+      - name: Load raw tables into BigQuery
+        run: >
+          .venv/bin/python scripts/load_bigquery.py --profile ci
+          ${{ inputs.create_raw_dataset && '--create-dataset' || '' }}
+
+      - name: dbt build on BigQuery
+        run: make build TARGET=ci
+
+      - name: Evaluate detection on BigQuery
+        run: make evaluate PROFILE=ci TARGET=ci
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: claimwatch-bigquery-results
+          path: |
+            data/generated/ci/evaluation/
+            dbt_claimwatch/target/run_results.json
+          if-no-files-found: warn

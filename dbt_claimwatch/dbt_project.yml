@@ -1,0 +1,73 @@
+name: claimwatch
+version: "0.1.0"
+config-version: 2
+profile: claimwatch
+require-dbt-version: [">=1.10.0", "<2.0.0"]
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Reporting as-of date. Must match as_of_date in config/claimwatch.yml.
+  as_of_date: "2025-12-31"
+  # Severities that keep a record out of trusted reporting models.
+  quarantine_severities: ["critical", "high"]
+  # Incremental lookback for late-arriving payment extracts, in days.
+  payment_lookback_days: 3
+  # Reporting lag (days) above which a claim is flagged for late-notice review.
+  late_report_threshold_days: 365
+  # Payment anomaly threshold in standard deviations from the coverage mean.
+  payment_anomaly_stddevs: 4
+
+seeds:
+  claimwatch:
+    +schema: reference
+    ref_coverage_types:
+      +column_types:
+        has_modeled_limit: boolean
+
+models:
+  claimwatch:
+    +meta:
+      owner: analytics-engineering
+    staging:
+      +materialized: view
+      +schema: staging
+      +meta:
+        layer: staging
+    intermediate:
+      +materialized: table
+      +schema: intermediate
+      +meta:
+        layer: intermediate
+    marts:
+      +materialized: table
+      +meta:
+        layer: marts
+      dimensions:
+        +schema: marts
+        +meta:
+          domain: claims
+      facts:
+        +schema: marts
+        +meta:
+          domain: claims
+      claims:
+        +schema: reporting
+        +meta:
+          domain: claims
+      data_quality:
+        +schema: data_quality
+        +meta:
+          domain: data_quality
+
+data_tests:
+  claimwatch:
+    +store_failures: false
+
+flags:
+  duckdb_float_as_double: true

@@ -2,8 +2,27 @@
 node_modules/
 .env
 .env.*
+!.env.example
 __pycache__/
 *.pyc
+*.egg-info/
 .venv/
 dist/
 build/
+.pytest_cache/
+.ruff_cache/
+
+# generated data and local warehouse (reproducible with `make demo`)
+data/generated/
+data/warehouse/
+
+# dbt artifacts
+dbt_claimwatch/target/
+dbt_claimwatch/dbt_packages/
+dbt_claimwatch/logs/
+dbt_claimwatch/.user.yml
+logs/
+
+# credentials must never be committed
+*service-account*.json
+*credentials*.json

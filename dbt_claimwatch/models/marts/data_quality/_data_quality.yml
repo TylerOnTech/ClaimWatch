@@ -1,0 +1,216 @@
+version: 2
+
+models:
+  - name: dq_rule_catalog
+    description: The data quality rule catalog, rendered from the dq_rules() macro.
+    config:
+      meta:
+        grain: one row per rule (rule_id)
+    columns:
+      - name: rule_id
+        description: Rule identifier.
+        data_tests: [unique, not_null]
+      - name: severity
+        description: critical, high, medium, or low.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["critical", "high", "medium", "low"]
+      - name: rule_type
+        description: deterministic or anomaly.
+      - name: is_quarantining
+        description: Whether violations keep the record out of trusted reporting.
+
+      - name: rule_name
+        description: Short rule name.
+      - name: rule_category
+        description: 'Rule category: uniqueness, completeness, referential_integrity, validity, consistency, financial_integrity, or timeliness.'
+      - name: source_table
+        description: Raw table the record came from.
+      - name: validation_model
+        description: Intermediate model that evaluates the rule.
+      - name: flag_column
+        description: Boolean column in the validation model that drives the rule.
+      - name: expected_condition
+        description: Condition the record must satisfy to pass the rule.
+      - name: recommended_action
+        description: Remediation guidance for the data steward.
+  - name: mart_claims_quality_exceptions
+    description: >
+      Exception explorer dataset: every detected violation with rule metadata,
+      the record disposition, and claim context.
+    config:
+      meta:
+        grain: one row per exception (rule x source record)
+        consumers: data stewards, claims operations
+    data_tests:
+      - row_count_matches:
+          arguments:
+            compare_model: ref('int_claim_data_quality_violations')
+    columns:
+      - name: exception_id
+        description: Exception identifier.
+        data_tests: [unique, not_null]
+      - name: rule_id
+        description: Violated rule.
+        data_tests: [not_null]
+      - name: severity
+        description: Rule severity.
+        data_tests: [not_null]
+      - name: source_table
+        description: Raw table of the affected record.
+        data_tests: [not_null]
+      - name: source_record_id
+        description: Affected raw record.
+        data_tests: [not_null]
+      - name: claim_id
+        description: Affected claim, when applicable.
+      - name: policy_id
+        description: Affected policy, when applicable.
+      - name: exception_description
+        description: Rule name and observed value.
+      - name: recommended_action
+        description: Suggested remediation.
+      - name: record_disposition
+        description: quarantined or warning.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["quarantined", "warning"]
+
+      - name: rule_name
+        description: Short rule name.
+      - name: rule_category
+        description: 'Rule category: uniqueness, completeness, referential_integrity, validity, consistency, financial_integrity, or timeliness.'
+      - name: severity_rank
+        description: 'Sort key for severity: 1 critical, 2 high, 3 medium, 4 low.'
+      - name: rule_type
+        description: deterministic (pass/fail business rule) or anomaly (statistical outlier, informational).
+      - name: is_quarantining
+        description: True when severity is in var quarantine_severities (critical, high).
+      - name: source_system
+        description: Source system code.
+      - name: natural_key
+        description: Business key of the record (claim, payment, or reserve id).
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: state_code
+        description: Two-letter state code.
+      - name: claim_status
+        description: 'Claim header status: REPORTED, OPEN, IN_REVIEW, CLOSED, or REOPENED.'
+      - name: adjuster_id
+        description: Adjuster natural key (ADJ-nnnn).
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: observed_value
+        description: Value observed on the failing record.
+      - name: expected_condition
+        description: Condition the record must satisfy to pass the rule.
+      - name: reporting_status
+        description: 'Disposition: quarantined, excluded_parent_claim, excluded_financial_hold, warning, or clean.'
+      - name: record_exception_count
+        description: Exceptions raised on this record.
+      - name: detected_at
+        description: Timestamp of the dbt run that detected the exception.
+  - name: mart_claims_data_quality
+    description: Exception counts and rates per rule, including rules with no exceptions.
+    config:
+      meta:
+        grain: one row per rule (rule_id)
+        consumers: data stewards
+    data_tests:
+      - row_count_matches:
+          arguments:
+            compare_model: ref('dq_rule_catalog')
+    columns:
+      - name: rule_id
+        description: Rule identifier.
+        data_tests: [unique, not_null]
+      - name: exception_count
+        description: Exceptions detected for the rule (additive across rules).
+        data_tests:
+          - not_null
+          - sum_matches:
+              arguments:
+                compare_model: ref('int_claim_data_quality_violations')
+                compare_column: "1"
+      - name: affected_claims
+        description: Distinct claims affected (not additive across rules).
+      - name: exception_rate
+        description: Exceptions / records evaluated in the source table.
+
+      - name: rule_name
+        description: Short rule name.
+      - name: rule_category
+        description: 'Rule category: uniqueness, completeness, referential_integrity, validity, consistency, financial_integrity, or timeliness.'
+      - name: severity
+        description: critical, high, medium, or low. Critical and high quarantine the record.
+      - name: rule_type
+        description: deterministic (pass/fail business rule) or anomaly (statistical outlier, informational).
+      - name: is_quarantining
+        description: True when severity is in var quarantine_severities (critical, high).
+      - name: source_table
+        description: Raw table the record came from.
+      - name: expected_condition
+        description: Condition the record must satisfy to pass the rule.
+      - name: recommended_action
+        description: Remediation guidance for the data steward.
+      - name: records_evaluated
+        description: Staged records evaluated by the rules.
+      - name: first_batch_id
+        description: Earliest extract batch in the group.
+      - name: last_batch_id
+        description: Latest extract batch in the group.
+  - name: mart_claims_quality_trends
+    description: >
+      Record-level data quality by extract batch and source table. Counts are
+      additive; recompute record_pass_rate from summed counts when rolling up.
+    config:
+      meta:
+        grain: one row per (batch_id, source_table)
+        consumers: data stewards, claims operations
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [batch_id, source_table]
+    columns:
+      - name: batch_month
+        description: First day of the batch month.
+        data_tests: [not_null]
+      - name: records_evaluated
+        description: Source records evaluated by the rules engine.
+        data_tests:
+          - sum_matches:
+              arguments:
+                compare_model: ref('int_record_dispositions')
+                compare_column: "1"
+      - name: defective_records
+        description: Records with at least one exception (each record counted once).
+        data_tests: [non_negative]
+      - name: quarantined_records
+        description: Records with a critical or high exception.
+      - name: warning_records
+        description: Records with only medium or low exceptions.
+      - name: excluded_dependent_records
+        description: Clean transactions excluded because their claim is quarantined or on financial hold.
+      - name: reporting_ready_records
+        description: Records eligible for trusted reporting.
+      - name: record_pass_rate
+        description: 1 - defective_records / records_evaluated.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: source_table
+        description: Raw table the record came from.
+      - name: source_system
+        description: Source system code.
+      - name: total_exceptions
+        description: All exceptions, every severity. A record can have several.
+      - name: critical_exceptions
+        description: Exceptions with severity critical.
+      - name: high_exceptions
+        description: Exceptions with severity high.
+      - name: medium_exceptions
+        description: Exceptions with severity medium.
+      - name: low_exceptions
+        description: Exceptions with severity low.

@@ -1,0 +1,31 @@
+# Connection profiles. Contains no secrets: every value comes from environment
+# variables, and BigQuery authenticates with Application Default Credentials
+# (gcloud auth application-default login, or workload identity in CI).
+claimwatch:
+  target: "{{ env_var('CLAIMWATCH_DBT_TARGET', 'local') }}"
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('CLAIMWATCH_DUCKDB_PATH', '../data/warehouse/claimwatch.duckdb') }}"
+      schema: claimwatch
+      threads: 4
+      settings:
+        TimeZone: UTC
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('CLAIMWATCH_GCP_PROJECT', 'set-CLAIMWATCH_GCP_PROJECT') }}"
+      dataset: "{{ env_var('CLAIMWATCH_DBT_DATASET', 'claimwatch_dev') }}"
+      location: "{{ env_var('CLAIMWATCH_BQ_LOCATION', 'US') }}"
+      threads: 8
+      job_execution_timeout_seconds: 600
+      maximum_bytes_billed: "{{ env_var('CLAIMWATCH_BQ_MAX_BYTES_BILLED', '10000000000') | int }}"
+    ci:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('CLAIMWATCH_GCP_PROJECT', 'set-CLAIMWATCH_GCP_PROJECT') }}"
+      dataset: "{{ env_var('CLAIMWATCH_DBT_DATASET', 'claimwatch_ci') }}"
+      location: "{{ env_var('CLAIMWATCH_BQ_LOCATION', 'US') }}"
+      threads: 8
+      job_execution_timeout_seconds: 600
+      maximum_bytes_billed: "{{ env_var('CLAIMWATCH_BQ_MAX_BYTES_BILLED', '10000000000') | int }}"

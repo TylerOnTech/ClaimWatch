@@ -1,0 +1,216 @@
+version: 2
+
+# dbt unit tests for the core business transformations. Each test mocks the
+# model's direct inputs with small fixtures and asserts exact outputs.
+
+unit_tests:
+  - name: test_claim_financials_net_paid_and_case_incurred
+    description: >
+      Net loss paid includes recoveries and voids (negative); expense is kept
+      separate; outstanding reserve is the ledger sum; case-incurred is net paid
+      plus outstanding. A claim with a ledger-blocking transaction is on
+      financial hold and reports null amounts. A claim with no transactions
+      reports zeros.
+    model: int_claim_financials
+    given:
+      - input: ref('int_record_dispositions')
+        rows:
+          - {source_table: raw_claim_payments, source_record_id: P1, claim_id: C1, is_reporting_eligible: true, is_ledger_blocking: false}
+          - {source_table: raw_claim_payments, source_record_id: P2, claim_id: C1, is_reporting_eligible: true, is_ledger_blocking: false}
+          - {source_table: raw_claim_payments, source_record_id: P3, claim_id: C1, is_reporting_eligible: true, is_ledger_blocking: false}
+          - {source_table: raw_claim_payments, source_record_id: P4, claim_id: C1, is_reporting_eligible: true, is_ledger_blocking: false}
+          - {source_table: raw_claim_reserve_transactions, source_record_id: R1, claim_id: C1, is_reporting_eligible: true, is_ledger_blocking: false}
+          - {source_table: raw_claim_reserve_transactions, source_record_id: R2, claim_id: C1, is_reporting_eligible: true, is_ledger_blocking: false}
+          - {source_table: raw_claim_payments, source_record_id: P5, claim_id: C2, is_reporting_eligible: false, is_ledger_blocking: true}
+          - {source_table: raw_claim_payments, source_record_id: P6, claim_id: C2, is_reporting_eligible: false, is_ledger_blocking: false}
+      - input: ref('int_claim_payment_reconciliation')
+        rows:
+          - {source_record_id: P1, claim_id: C1, payment_type: INDEMNITY, cost_category: LOSS, amount: 1000.00, payment_date: "2024-01-10"}
+          - {source_record_id: P2, claim_id: C1, payment_type: SUBROGATION_RECOVERY, cost_category: LOSS, amount: -200.00, payment_date: "2024-03-01"}
+          - {source_record_id: P3, claim_id: C1, payment_type: VOID, cost_category: LOSS, amount: -100.00, payment_date: "2024-01-12"}
+          - {source_record_id: P4, claim_id: C1, payment_type: EXPENSE, cost_category: EXPENSE, amount: 50.00, payment_date: "2024-01-15"}
+          - {source_record_id: P5, claim_id: C2, payment_type: INDEMNITY, cost_category: LOSS, amount: 0.00, payment_date: "2024-01-10"}
+          - {source_record_id: P6, claim_id: C2, payment_type: INDEMNITY, cost_category: LOSS, amount: 300.00, payment_date: "2024-01-11"}
+      - input: ref('int_claim_reserve_balances')
+        rows:
+          - {source_record_id: R1, claim_id: C1, amount: 500.00, transaction_ts: "2024-01-05 09:00:00"}
+          - {source_record_id: R2, claim_id: C1, amount: -100.00, transaction_ts: "2024-02-05 09:00:00"}
+      - input: ref('int_claims_validated')
+        rows:
+          - {claim_id: C1, is_canonical_record: true}
+          - {claim_id: C2, is_canonical_record: true}
+          - {claim_id: C3, is_canonical_record: true}
+    expect:
+      rows:
+        - {claim_id: C1, has_financial_hold: false, gross_indemnity_paid: 1000.00, recoveries_received: -200.00, loss_payments_voided: -100.00, net_loss_paid: 700.00, net_expense_paid: 50.00, outstanding_case_reserve: 400.00, case_incurred_loss: 1100.00, payment_transaction_count: 4, reserve_transaction_count: 2}
+        - {claim_id: C2, has_financial_hold: true, gross_indemnity_paid: null, recoveries_received: null, loss_payments_voided: null, net_loss_paid: null, net_expense_paid: null, outstanding_case_reserve: null, case_incurred_loss: null, payment_transaction_count: 0, reserve_transaction_count: 0}
+        - {claim_id: C3, has_financial_hold: false, gross_indemnity_paid: 0, recoveries_received: 0, loss_payments_voided: 0, net_loss_paid: 0, net_expense_paid: 0, outstanding_case_reserve: 0, case_incurred_loss: 0, payment_transaction_count: 0, reserve_transaction_count: 0}
+
+  - name: test_reserve_running_balance_and_negative_transition
+    description: >
+      Running balance is the ordered sum of valid, first-seen changes. Invalid
+      and duplicate transactions are not posted. Only the transaction that
+      takes the balance from >= 0 to < 0 is flagged. Unknown claims are orphans.
+    model: int_claim_reserve_balances
+    given:
+      - input: ref('stg_claim_reserve_transactions')
+        rows:
+          - {source_record_id: S1, reserve_transaction_id: R1, claim_id: C1, transaction_type: INITIAL, amount: 1000.00, transaction_ts: "2024-01-01 10:00:00", extracted_at: "2024-01-02 02:00:00"}
+          - {source_record_id: S2, reserve_transaction_id: R2, claim_id: C1, transaction_type: DECREASE, amount: -300.00, transaction_ts: "2024-02-01 10:00:00", extracted_at: "2024-02-02 02:00:00"}
+          - {source_record_id: S3, reserve_transaction_id: R3, claim_id: C1, transaction_type: CLOSE, amount: -900.00, transaction_ts: "2024-03-01 10:00:00", extracted_at: "2024-03-02 02:00:00"}
+          - {source_record_id: S4, reserve_transaction_id: R4, claim_id: C1, transaction_type: BOGUS, amount: 50.00, transaction_ts: "2024-01-15 10:00:00", extracted_at: "2024-01-16 02:00:00"}
+          - {source_record_id: S5, reserve_transaction_id: R5, claim_id: C9, transaction_type: INITIAL, amount: 100.00, transaction_ts: "2024-01-01 10:00:00", extracted_at: "2024-01-02 02:00:00"}
+          - {source_record_id: S6, reserve_transaction_id: R2, claim_id: C1, transaction_type: DECREASE, amount: -300.00, transaction_ts: "2024-02-01 10:00:00", extracted_at: "2024-02-20 02:00:00"}
+      - input: ref('stg_claims')
+        rows:
+          - {claim_id: C1}
+    expect:
+      rows:
+        - {source_record_id: S1, running_reserve_balance: 1000.00, prior_reserve_balance: 0, is_posted_to_ledger: true, is_negative_balance_transition: false, is_orphaned_reserve_transaction: false, is_duplicate_reserve_record: false, is_invalid_reserve_transaction: false}
+        - {source_record_id: S2, running_reserve_balance: 700.00, prior_reserve_balance: 1000.00, is_posted_to_ledger: true, is_negative_balance_transition: false, is_orphaned_reserve_transaction: false, is_duplicate_reserve_record: false, is_invalid_reserve_transaction: false}
+        - {source_record_id: S3, running_reserve_balance: -200.00, prior_reserve_balance: 700.00, is_posted_to_ledger: true, is_negative_balance_transition: true, is_orphaned_reserve_transaction: false, is_duplicate_reserve_record: false, is_invalid_reserve_transaction: false}
+        - {source_record_id: S4, running_reserve_balance: null, prior_reserve_balance: null, is_posted_to_ledger: false, is_negative_balance_transition: false, is_orphaned_reserve_transaction: false, is_duplicate_reserve_record: false, is_invalid_reserve_transaction: true}
+        - {source_record_id: S5, running_reserve_balance: 100.00, prior_reserve_balance: 0, is_posted_to_ledger: true, is_negative_balance_transition: false, is_orphaned_reserve_transaction: true, is_duplicate_reserve_record: false, is_invalid_reserve_transaction: false}
+        - {source_record_id: S6, running_reserve_balance: null, prior_reserve_balance: null, is_posted_to_ledger: false, is_negative_balance_transition: false, is_orphaned_reserve_transaction: false, is_duplicate_reserve_record: true, is_invalid_reserve_transaction: false}
+
+  - name: test_payment_deduplication_sign_rules_and_limit_crossing
+    description: >
+      Recoveries and voids that reverse an earlier payment are valid negatives;
+      a void without an original and a negative expense are invalid. The later
+      extract of a payment_id is a duplicate. Cumulative net loss paid crosses
+      the 1,000 limit on exactly one payment.
+    model: int_claim_payment_reconciliation
+    given:
+      - input: ref('stg_claim_payments')
+        rows:
+          - {source_record_id: S1, payment_id: P1, claim_id: C1, payment_type: INDEMNITY, cost_category: LOSS, amount: 600.00, payment_date: "2024-01-10", original_payment_id: null, extracted_at: "2024-01-11 02:00:00"}
+          - {source_record_id: S2, payment_id: P2, claim_id: C1, payment_type: SUBROGATION_RECOVERY, cost_category: LOSS, amount: -100.00, payment_date: "2024-01-20", original_payment_id: null, extracted_at: "2024-01-21 02:00:00"}
+          - {source_record_id: S3, payment_id: P3, claim_id: C1, payment_type: VOID, cost_category: LOSS, amount: -600.00, payment_date: "2024-01-25", original_payment_id: P1, extracted_at: "2024-01-26 02:00:00"}
+          - {source_record_id: S4, payment_id: P4, claim_id: C1, payment_type: INDEMNITY, cost_category: LOSS, amount: 600.00, payment_date: "2024-01-26", original_payment_id: null, extracted_at: "2024-01-27 02:00:00"}
+          - {source_record_id: S5, payment_id: P5, claim_id: C1, payment_type: INDEMNITY, cost_category: LOSS, amount: 700.00, payment_date: "2024-02-01", original_payment_id: null, extracted_at: "2024-02-02 02:00:00"}
+          - {source_record_id: S6, payment_id: P6, claim_id: C1, payment_type: VOID, cost_category: LOSS, amount: -50.00, payment_date: "2024-02-02", original_payment_id: null, extracted_at: "2024-02-03 02:00:00"}
+          - {source_record_id: S7, payment_id: P1, claim_id: C1, payment_type: INDEMNITY, cost_category: LOSS, amount: 600.00, payment_date: "2024-01-10", original_payment_id: null, extracted_at: "2024-01-30 02:00:00"}
+          - {source_record_id: S8, payment_id: P8, claim_id: C9, payment_type: INDEMNITY, cost_category: LOSS, amount: 100.00, payment_date: "2024-01-10", original_payment_id: null, extracted_at: "2024-01-11 02:00:00"}
+          - {source_record_id: S9, payment_id: P9, claim_id: C1, payment_type: EXPENSE, cost_category: EXPENSE, amount: -20.00, payment_date: "2024-01-10", original_payment_id: null, extracted_at: "2024-01-11 02:00:00"}
+      - input: ref('int_claims_validated')
+        rows:
+          - {claim_id: C1, policy_id: POL1, coverage_code: BI, coverage_limit_amount: 1000.00, has_modeled_limit: true, is_coverage_valid_for_claim: true, is_canonical_record: true}
+      - input: ref('stg_claims')
+        rows:
+          - {claim_id: C1}
+    expect:
+      rows:
+        - {source_record_id: S1, is_duplicate_payment_record: false, is_invalid_payment: false, is_orphaned_payment: false, is_coverage_limit_exceeded: false, cumulative_net_loss_paid: 600.00}
+        - {source_record_id: S2, is_duplicate_payment_record: false, is_invalid_payment: false, is_orphaned_payment: false, is_coverage_limit_exceeded: false, cumulative_net_loss_paid: 500.00}
+        - {source_record_id: S3, is_duplicate_payment_record: false, is_invalid_payment: false, is_orphaned_payment: false, is_coverage_limit_exceeded: false, cumulative_net_loss_paid: -100.00}
+        - {source_record_id: S4, is_duplicate_payment_record: false, is_invalid_payment: false, is_orphaned_payment: false, is_coverage_limit_exceeded: false, cumulative_net_loss_paid: 500.00}
+        - {source_record_id: S5, is_duplicate_payment_record: false, is_invalid_payment: false, is_orphaned_payment: false, is_coverage_limit_exceeded: true, cumulative_net_loss_paid: 1200.00}
+        - {source_record_id: S6, is_duplicate_payment_record: false, is_invalid_payment: true, is_orphaned_payment: false, is_coverage_limit_exceeded: false, cumulative_net_loss_paid: null}
+        - {source_record_id: S7, is_duplicate_payment_record: true, is_invalid_payment: false, is_orphaned_payment: false, is_coverage_limit_exceeded: false, cumulative_net_loss_paid: null}
+        - {source_record_id: S8, is_duplicate_payment_record: false, is_invalid_payment: false, is_orphaned_payment: true, is_coverage_limit_exceeded: false, cumulative_net_loss_paid: null}
+        - {source_record_id: S9, is_duplicate_payment_record: false, is_invalid_payment: true, is_orphaned_payment: false, is_coverage_limit_exceeded: false, cumulative_net_loss_paid: null}
+
+  - name: test_record_disposition_and_trusted_eligibility
+    description: >
+      Worst severity decides the disposition and a record with two exceptions
+      counts once. High severity quarantines, medium only warns. Transactions on
+      a quarantined claim are excluded; a quarantining financial exception puts
+      the claim on financial hold, but a re-sent duplicate does not.
+    model: int_record_dispositions
+    given:
+      - input: ref('int_claims_validated')
+        rows:
+          - {source_record_id: SA, natural_key: CA, claim_id: CA, is_canonical_record: true}
+          - {source_record_id: SB, natural_key: CB, claim_id: CB, is_canonical_record: true}
+          - {source_record_id: SC, natural_key: CC, claim_id: CC, is_canonical_record: true}
+          - {source_record_id: SD, natural_key: CD, claim_id: CD, is_canonical_record: true}
+      - input: ref('int_claim_payment_reconciliation')
+        rows:
+          - {source_record_id: PA1, natural_key: A1, claim_id: CA}
+          - {source_record_id: PC1, natural_key: C1, claim_id: CC}
+          - {source_record_id: PC2, natural_key: C2, claim_id: CC}
+          - {source_record_id: PD1, natural_key: D1, claim_id: CD}
+          - {source_record_id: PD2, natural_key: D1, claim_id: CD}
+      - input: ref('int_claim_reserve_balances')
+        rows:
+          - {source_record_id: RC1, natural_key: RC1, claim_id: CC}
+      - input: ref('int_claim_data_quality_violations')
+        rows:
+          - {source_table: raw_claims, source_record_id: SA, severity: high, severity_rank: 2, is_quarantining: true, rule_category: consistency}
+          - {source_table: raw_claims, source_record_id: SA, severity: low, severity_rank: 4, is_quarantining: false, rule_category: timeliness}
+          - {source_table: raw_claims, source_record_id: SB, severity: medium, severity_rank: 3, is_quarantining: false, rule_category: completeness}
+          - {source_table: raw_claim_payments, source_record_id: PC1, severity: critical, severity_rank: 1, is_quarantining: true, rule_category: financial_integrity}
+          - {source_table: raw_claim_payments, source_record_id: PD2, severity: critical, severity_rank: 1, is_quarantining: true, rule_category: uniqueness}
+    expect:
+      rows:
+        - {source_record_id: SA, exception_count: 2, worst_severity: high, record_disposition: quarantined, reporting_status: quarantined, is_reporting_eligible: false}
+        - {source_record_id: SB, exception_count: 1, worst_severity: medium, record_disposition: warning, reporting_status: warning, is_reporting_eligible: true}
+        - {source_record_id: SC, exception_count: 0, worst_severity: null, record_disposition: clean, reporting_status: clean, is_reporting_eligible: true}
+        - {source_record_id: SD, exception_count: 0, worst_severity: null, record_disposition: clean, reporting_status: clean, is_reporting_eligible: true}
+        - {source_record_id: PA1, exception_count: 0, worst_severity: null, record_disposition: clean, reporting_status: excluded_parent_claim, is_reporting_eligible: false}
+        - {source_record_id: PC1, exception_count: 1, worst_severity: critical, record_disposition: quarantined, reporting_status: quarantined, is_reporting_eligible: false}
+        - {source_record_id: PC2, exception_count: 0, worst_severity: null, record_disposition: clean, reporting_status: excluded_financial_hold, is_reporting_eligible: false}
+        - {source_record_id: RC1, exception_count: 0, worst_severity: null, record_disposition: clean, reporting_status: excluded_financial_hold, is_reporting_eligible: false}
+        - {source_record_id: PD1, exception_count: 0, worst_severity: null, record_disposition: clean, reporting_status: clean, is_reporting_eligible: true}
+        - {source_record_id: PD2, exception_count: 1, worst_severity: critical, record_disposition: quarantined, reporting_status: quarantined, is_reporting_eligible: false}
+
+  - name: test_claim_lifecycle_reopen_and_latest_status
+    description: >
+      A CLOSED -> REOPENED -> CLOSED sequence counts one reopen and ends CLOSED.
+      Re-sent status events (same status_history_id) are counted once.
+    model: int_claim_lifecycle
+    given:
+      - input: ref('stg_claim_status_history')
+        rows:
+          - {source_record_id: H1, status_history_id: E1, claim_id: C1, status: REPORTED, status_effective_ts: "2024-01-01 08:00:00", extracted_at: "2024-01-02 02:00:00"}
+          - {source_record_id: H2, status_history_id: E2, claim_id: C1, status: OPEN, status_effective_ts: "2024-01-02 09:00:00", extracted_at: "2024-01-03 02:00:00"}
+          - {source_record_id: H3, status_history_id: E3, claim_id: C1, status: CLOSED, status_effective_ts: "2024-02-01 09:00:00", extracted_at: "2024-02-02 02:00:00"}
+          - {source_record_id: H4, status_history_id: E4, claim_id: C1, status: REOPENED, status_effective_ts: "2024-03-01 09:00:00", extracted_at: "2024-03-02 02:00:00"}
+          - {source_record_id: H5, status_history_id: E5, claim_id: C1, status: CLOSED, status_effective_ts: "2024-04-01 09:00:00", extracted_at: "2024-04-02 02:00:00"}
+          - {source_record_id: H6, status_history_id: E5, claim_id: C1, status: CLOSED, status_effective_ts: "2024-04-01 09:00:00", extracted_at: "2024-04-09 02:00:00"}
+          - {source_record_id: H7, status_history_id: E7, claim_id: C2, status: REPORTED, status_effective_ts: "2024-01-05 08:00:00", extracted_at: "2024-01-06 02:00:00"}
+          - {source_record_id: H8, status_history_id: E8, claim_id: C2, status: OPEN, status_effective_ts: "2024-01-06 08:00:00", extracted_at: "2024-01-07 02:00:00"}
+    expect:
+      rows:
+        - {claim_id: C1, status_event_count: 5, close_event_count: 2, reopen_count: 1, was_reopened: true, latest_status: CLOSED, first_closed_ts: "2024-02-01 09:00:00", last_closed_ts: "2024-04-01 09:00:00"}
+        - {claim_id: C2, status_event_count: 2, close_event_count: 0, reopen_count: 0, was_reopened: false, latest_status: OPEN, first_closed_ts: null, last_closed_ts: null}
+
+  - name: test_claim_validation_durations_and_lifecycle_flags
+    description: >
+      Settlement duration is reported_date to closed_date for valid closed
+      claims; the earliest extract is canonical; closure, assignment, reserve,
+      and status-history consistency flags fire as specified.
+    model: int_claims_validated
+    given:
+      - input: ref('stg_claims')
+        rows:
+          - {source_record_id: S1, claim_id: C1, policy_id: POL1, coverage_id: COV1, adjuster_id: A1, loss_cause: HAIL, loss_date: "2024-01-01", reported_date: "2024-01-03", closed_date: "2024-02-02", claim_status: CLOSED, extracted_at: "2024-02-03 02:00:00"}
+          - {source_record_id: S2, claim_id: C1, policy_id: POL1, coverage_id: COV1, adjuster_id: A1, loss_cause: HAIL, loss_date: "2024-01-01", reported_date: "2024-01-03", closed_date: "2024-02-02", claim_status: CLOSED, extracted_at: "2024-02-10 02:00:00"}
+          - {source_record_id: S3, claim_id: C2, policy_id: POL1, coverage_id: COV1, adjuster_id: A1, loss_cause: HAIL, loss_date: "2024-01-01", reported_date: "2024-01-03", closed_date: null, claim_status: CLOSED, extracted_at: "2024-02-03 02:00:00"}
+          - {source_record_id: S4, claim_id: C3, policy_id: POL1, coverage_id: COV1, adjuster_id: null, loss_cause: HAIL, loss_date: "2024-01-01", reported_date: "2024-01-03", closed_date: null, claim_status: OPEN, extracted_at: "2024-02-03 02:00:00"}
+          - {source_record_id: S5, claim_id: C4, policy_id: POL1, coverage_id: COV1, adjuster_id: A1, loss_cause: HAIL, loss_date: "2024-01-01", reported_date: "2024-01-10", closed_date: "2024-01-20", claim_status: CLOSED, extracted_at: "2024-02-03 02:00:00"}
+      - input: ref('int_policy_coverage_validation')
+        rows:
+          - {source_record_id: S1, is_policy_not_found: false, is_invalid_coverage_reference: false, is_loss_outside_policy_period: false, is_incompatible_loss_cause: false}
+          - {source_record_id: S2, is_policy_not_found: false, is_invalid_coverage_reference: false, is_loss_outside_policy_period: false, is_incompatible_loss_cause: false}
+          - {source_record_id: S3, is_policy_not_found: false, is_invalid_coverage_reference: false, is_loss_outside_policy_period: false, is_incompatible_loss_cause: false}
+          - {source_record_id: S4, is_policy_not_found: false, is_invalid_coverage_reference: false, is_loss_outside_policy_period: false, is_incompatible_loss_cause: false}
+          - {source_record_id: S5, is_policy_not_found: false, is_invalid_coverage_reference: false, is_loss_outside_policy_period: false, is_incompatible_loss_cause: false}
+      - input: ref('stg_adjusters')
+        rows:
+          - {adjuster_id: A1}
+      - input: ref('int_claim_lifecycle')
+        rows:
+          - {claim_id: C1, latest_status: CLOSED, reopen_count: 0}
+          - {claim_id: C3, latest_status: IN_REVIEW, reopen_count: 0}
+          - {claim_id: C4, latest_status: CLOSED, reopen_count: 0}
+      - input: ref('int_claim_reserve_balances')
+        rows:
+          - {claim_id: C4, amount: 250.00, is_posted_to_ledger: true}
+    expect:
+      rows:
+        - {source_record_id: S1, is_canonical_record: true, is_duplicate_claim_record: false, reporting_lag_days: 2, settlement_days: 30, is_closure_inconsistent: false, is_closed_with_outstanding_reserve: false, is_status_history_mismatch: false, is_missing_required_attribute: false, is_open_claim_unassigned: false}
+        - {source_record_id: S2, is_canonical_record: false, is_duplicate_claim_record: true, reporting_lag_days: 2, settlement_days: 30, is_closure_inconsistent: false, is_closed_with_outstanding_reserve: false, is_status_history_mismatch: false, is_missing_required_attribute: false, is_open_claim_unassigned: false}
+        - {source_record_id: S3, is_canonical_record: true, is_duplicate_claim_record: false, reporting_lag_days: 2, settlement_days: null, is_closure_inconsistent: true, is_closed_with_outstanding_reserve: false, is_status_history_mismatch: false, is_missing_required_attribute: false, is_open_claim_unassigned: false}
+        - {source_record_id: S4, is_canonical_record: true, is_duplicate_claim_record: false, reporting_lag_days: 2, settlement_days: null, is_closure_inconsistent: false, is_closed_with_outstanding_reserve: false, is_status_history_mismatch: true, is_missing_required_attribute: false, is_open_claim_unassigned: true}
+        - {source_record_id: S5, is_canonical_record: true, is_duplicate_claim_record: false, reporting_lag_days: 9, settlement_days: 10, is_closure_inconsistent: false, is_closed_with_outstanding_reserve: true, is_status_history_mismatch: false, is_missing_required_attribute: false, is_open_claim_unassigned: false}

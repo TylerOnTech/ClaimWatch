@@ -1,0 +1,190 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: Calendar dimension for date and month roll-ups.
+    config:
+      meta:
+        grain: one row per calendar day (2022-01-01 to 2026-12-31)
+    columns:
+      - name: date_day
+        description: Calendar date (primary key).
+        data_tests: [unique, not_null]
+      - name: date_key
+        description: Integer YYYYMMDD key.
+        data_tests: [unique, not_null]
+      - name: month_start_date
+        description: First day of the month.
+        data_tests: [not_null]
+      - name: month_end_date
+        description: Last day of the month.
+        data_tests: [not_null]
+      - name: calendar_year
+        description: Calendar year.
+      - name: calendar_quarter
+        description: Calendar quarter (1-4).
+      - name: calendar_month
+        description: Calendar month (1-12).
+      - name: is_month_end
+        description: True on the last day of the month.
+
+  - name: dim_customer
+    description: Customers (named insureds) from the policy administration system.
+    config:
+      meta:
+        grain: one row per customer_id
+    columns:
+      - name: customer_key
+        description: Surrogate key (hash of customer_id).
+        data_tests: [unique, not_null]
+      - name: customer_id
+        description: Natural key.
+        data_tests: [unique, not_null]
+      - name: state_code
+        description: State of residence.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('ref_states')
+                field: state_code
+      - name: state_name
+        description: State name.
+      - name: region
+        description: Census-style region used for reporting.
+      - name: customer_since
+        description: Start of the customer relationship.
+
+      - name: first_name
+        description: First name (synthetic).
+      - name: last_name
+        description: Last name (synthetic).
+      - name: date_of_birth
+        description: Date of birth (synthetic).
+      - name: email
+        description: Email address (synthetic).
+      - name: phone
+        description: Phone number (synthetic).
+      - name: city
+        description: City of the mailing address (synthetic).
+      - name: postal_code
+        description: Postal code (synthetic).
+  - name: dim_policy
+    description: Policy terms. Each renewal is a separate policy term.
+    config:
+      meta:
+        grain: one row per policy term (policy_id)
+    columns:
+      - name: policy_key
+        description: Surrogate key (hash of policy_id).
+        data_tests: [unique, not_null]
+      - name: policy_id
+        description: Natural key.
+        data_tests: [unique, not_null]
+      - name: customer_key
+        description: Foreign key to dim_customer.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_key
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["PERSONAL_AUTO", "HOMEOWNERS"]
+      - name: product_name
+        description: Display name of the product.
+      - name: effective_date
+        description: Term start (inclusive).
+        data_tests: [not_null]
+      - name: expiration_date
+        description: Term end (exclusive).
+        data_tests:
+          - not_null
+          - not_before:
+              arguments:
+                compare_column: effective_date
+      - name: written_premium
+        description: Written premium for the term.
+        data_tests: [non_negative]
+      - name: policy_number
+        description: Policy number shown to policyholders.
+      - name: customer_id
+        description: Customer natural key.
+      - name: state_code
+        description: Two-letter state code.
+      - name: term_months
+        description: Policy term length in months.
+      - name: issued_at
+        description: Timestamp the payment was issued (UTC).
+
+  - name: dim_coverage
+    description: Coverages written on policy terms with modeled limits and deductibles.
+    config:
+      meta:
+        grain: one row per policy coverage (coverage_id)
+    columns:
+      - name: coverage_key
+        description: Surrogate key (hash of coverage_id).
+        data_tests: [unique, not_null]
+      - name: coverage_id
+        description: Natural key.
+        data_tests: [unique, not_null]
+      - name: policy_key
+        description: Foreign key to dim_policy.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_policy')
+                field: policy_key
+      - name: coverage_code
+        description: Coverage type code.
+        data_tests: [not_null]
+      - name: coverage_name
+        description: Coverage display name.
+        data_tests: [not_null]
+      - name: coverage_group
+        description: LIABILITY, PHYSICAL_DAMAGE, FIRST_PARTY_INJURY, or PROPERTY.
+      - name: has_modeled_limit
+        description: Whether a per-occurrence limit is modeled for the coverage.
+      - name: limit_amount
+        description: Per-occurrence limit (null when not modeled).
+        data_tests: [non_negative]
+      - name: deductible_amount
+        description: Deductible (null when not applicable).
+
+      - name: policy_id
+        description: Policy natural key.
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: coverage_premium
+        description: Written premium for the coverage, USD.
+  - name: dim_adjuster
+    description: Claims adjusters and their handling teams.
+    config:
+      meta:
+        grain: one row per adjuster_id
+    columns:
+      - name: adjuster_key
+        description: Surrogate key (hash of adjuster_id).
+        data_tests: [unique, not_null]
+      - name: adjuster_id
+        description: Natural key.
+        data_tests: [unique, not_null]
+      - name: adjuster_name
+        description: Full name (synthetic).
+      - name: team
+        description: Handling team.
+        data_tests: [not_null]
+      - name: is_active
+        description: Currently active.
+      - name: home_state_code
+        description: State the adjuster is based in.
+      - name: hire_date
+        description: Adjuster hire date.
+      - name: authority_limit
+        description: Maximum single payment the adjuster may approve, USD.

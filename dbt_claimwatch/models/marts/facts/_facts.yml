@@ -1,0 +1,269 @@
+version: 2
+
+# Trusted facts. Every test here runs at severity `error`: a failure means a
+# transformation defect, not a known source defect.
+
+models:
+  - name: fct_claims
+    description: >
+      Reportable claims. A claim is reportable when its canonical record has
+      no critical or high exception. Warning-level claims are included and
+      carry data_quality_warning_count. Financial measures come from
+      int_claim_financials and are null for claims on financial hold.
+    config:
+      meta:
+        grain: one row per reportable claim (claim_id)
+    data_tests:
+      - row_count_matches:
+          arguments:
+            compare_model: ref('int_record_dispositions')
+            compare_filter: "source_table = 'raw_claims' and is_reporting_eligible"
+    columns:
+      - name: claim_key
+        description: Surrogate key (hash of claim_id).
+        data_tests: [unique, not_null]
+      - name: claim_id
+        description: Claim natural key.
+        data_tests: [unique, not_null]
+      - name: policy_key
+        description: Foreign key to dim_policy.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_policy')
+                field: policy_key
+      - name: coverage_key
+        description: Foreign key to dim_coverage.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_coverage')
+                field: coverage_key
+      - name: customer_key
+        description: Foreign key to dim_customer (via the policy).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_key
+      - name: adjuster_key
+        description: Foreign key to dim_adjuster; null for claims not yet assigned (REPORTED).
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_adjuster')
+                field: adjuster_key
+      - name: claim_status
+        description: Current lifecycle status.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["REPORTED", "OPEN", "IN_REVIEW", "CLOSED", "REOPENED"]
+      - name: loss_date
+        description: Date of loss.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: reported_date
+        description: First notice of loss.
+        data_tests:
+          - not_null
+          - not_before:
+              arguments:
+                compare_column: loss_date
+      - name: closed_date
+        description: Final closure date for CLOSED claims.
+        data_tests:
+          - not_before:
+              arguments:
+                compare_column: reported_date
+      - name: reporting_lag_days
+        description: Days from loss to report.
+        data_tests: [not_null, non_negative]
+      - name: settlement_days
+        description: Days from report to final closure; CLOSED claims only.
+        data_tests: [non_negative]
+      - name: open_claim_age_days
+        description: Days from report to the as-of date; open claims only.
+        data_tests: [non_negative]
+      - name: reopen_count
+        description: Number of CLOSED -> REOPENED transitions.
+        data_tests: [non_negative]
+      - name: has_financial_hold
+        description: Financials withheld because a transaction on the claim was quarantined.
+        data_tests: [not_null]
+      - name: net_loss_paid
+        description: Net loss paid (indemnity, recoveries, voids). Null when on hold.
+      - name: outstanding_case_reserve
+        description: Current case reserve. Null when on hold.
+        data_tests: [non_negative]
+      - name: case_incurred_loss
+        description: net_loss_paid + outstanding_case_reserve. Null when on hold.
+      - name: data_quality_disposition
+        description: clean or warning.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["clean", "warning"]
+
+      - name: claim_number
+        description: Claim number shown to policyholders.
+      - name: policy_id
+        description: Policy natural key.
+      - name: coverage_id
+        description: Policy coverage natural key.
+      - name: adjuster_id
+        description: Adjuster natural key (ADJ-nnnn).
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: coverage_code
+        description: Coverage code from ref_coverage_types (e.g. BI, PD, COLL, DWELL).
+      - name: coverage_group
+        description: 'Coverage grouping: LIABILITY, FIRST_PARTY_INJURY, PHYSICAL_DAMAGE, or PROPERTY.'
+      - name: loss_cause
+        description: Cause of loss (e.g. COLLISION, HAIL, WATER_DAMAGE).
+      - name: loss_state_code
+        description: State where the loss occurred.
+      - name: is_open
+        description: Claim not CLOSED at the as-of date.
+      - name: is_closed
+        description: Claim CLOSED at the as-of date.
+      - name: was_reopened
+        description: Claim reopened at least once.
+      - name: payment_transaction_count
+        description: Payment transactions for the claim.
+      - name: reserve_transaction_count
+        description: Reserve transactions for the claim.
+      - name: gross_indemnity_paid
+        description: Indemnity payments before recoveries and voids, USD.
+      - name: recoveries_received
+        description: Subrogation and salvage recoveries, USD (negative).
+      - name: loss_payments_voided
+        description: Voids of loss payments, USD (negative).
+      - name: net_expense_paid
+        description: Adjusting expense (ALAE) net of voids, USD.
+      - name: data_quality_warning_count
+        description: Medium or low exceptions on the record; the record is still reported.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: source_record_id
+        description: Source-system record identifier, unique per raw row.
+  - name: fct_claim_payments
+    description: >
+      Reporting-eligible payment transactions (incremental). Recoveries and
+      voids are negative. Excludes quarantined payments, payments on
+      quarantined claims, and payments on claims under financial hold.
+    config:
+      meta:
+        grain: one row per payment transaction (payment_id)
+    columns:
+      - name: payment_key
+        description: Surrogate key (hash of payment_id).
+        data_tests: [unique, not_null]
+      - name: payment_id
+        description: Payment natural key (incremental unique key).
+        data_tests: [unique, not_null]
+      - name: claim_key
+        description: Foreign key to fct_claims.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_claims')
+                field: claim_key
+      - name: payment_type
+        description: Transaction type.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["INDEMNITY", "EXPENSE", "SUBROGATION_RECOVERY", "SALVAGE_RECOVERY", "VOID"]
+      - name: amount
+        description: Signed amount (NUMERIC).
+        data_tests: [not_null]
+      - name: payment_date
+        description: Issue or receipt date.
+        data_tests: [not_null]
+      - name: payment_month
+        description: First day of the payment month.
+      - name: source_record_id
+        description: Raw row the payment came from.
+        data_tests: [unique, not_null]
+      - name: claim_id
+        description: Claim natural key (CLM-nnnnnnnn).
+      - name: cost_category
+        description: LOSS (indemnity and recoveries) or EXPENSE (adjusting expense, ALAE).
+      - name: original_payment_id
+        description: Payment reversed by a VOID; null otherwise.
+      - name: is_recovery
+        description: Payment type is a subrogation or salvage recovery.
+      - name: is_void
+        description: Payment type is VOID.
+      - name: payee_type
+        description: 'Payee type: CLAIMANT, INSURED, VENDOR, ATTORNEY, or MEDICAL_PROVIDER.'
+      - name: payment_method
+        description: 'Payment method: CHECK or ACH.'
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: loaded_at
+        description: Timestamp of the dbt run that built the row.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              (payment_type in ('INDEMNITY', 'EXPENSE') and amount > 0)
+              or (payment_type in ('SUBROGATION_RECOVERY', 'SALVAGE_RECOVERY', 'VOID') and amount < 0)
+
+  - name: fct_claim_reserve_transactions
+    description: >
+      Reporting-eligible case reserve changes with the running reserve balance
+      after each change.
+    config:
+      meta:
+        grain: one row per reserve transaction (reserve_transaction_id)
+    columns:
+      - name: reserve_transaction_key
+        description: Surrogate key.
+        data_tests: [unique, not_null]
+      - name: reserve_transaction_id
+        description: Natural key.
+        data_tests: [unique, not_null]
+      - name: claim_key
+        description: Foreign key to fct_claims.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_claims')
+                field: claim_key
+      - name: transaction_type
+        description: INITIAL, INCREASE, DECREASE, CLOSE, or REOPEN.
+        data_tests: [not_null]
+      - name: amount
+        description: Signed change to the case reserve.
+        data_tests: [not_null]
+      - name: running_reserve_balance
+        description: Outstanding case reserve after the change; never negative in trusted data.
+        data_tests: [not_null, non_negative]
+      - name: claim_id
+        description: Claim natural key (CLM-nnnnnnnn).
+      - name: reserve_category
+        description: LOSS or EXPENSE reserve.
+      - name: transaction_ts
+        description: Timestamp of the transaction (UTC).
+      - name: transaction_date
+        description: Date of the transaction.
+      - name: transaction_month
+        description: First day of the month of the transaction date.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: source_record_id
+        description: Source-system record identifier, unique per raw row.

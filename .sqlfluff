@@ -1,0 +1,42 @@
+[sqlfluff]
+templater = dbt
+dialect = duckdb
+max_line_length = 120
+# Layout and capitalisation are enforced; rules that conflict with the
+# project's explicit style are excluded below with the reason.
+exclude_rules =
+    # ambiguous.column_references: GROUP BY ordinal vs. name is used deliberately with ROLLUP
+    AM06,
+    # structure.column_order: column order follows the documented model contract
+    ST06,
+    # references.qualification is relaxed for single-table CTEs
+    RF02,
+    # references.keywords: column names such as `month`, `region` and `severity` are domain terms
+    RF04
+
+[sqlfluff:templater:dbt]
+project_dir = dbt_claimwatch
+profiles_dir = dbt_claimwatch
+profile = claimwatch
+target = local
+
+[sqlfluff:indentation]
+tab_space_size = 4
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.literals]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.identifiers]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:aliasing.table]
+aliasing = explicit
+
+[sqlfluff:rules:aliasing.column]
+aliasing = explicit

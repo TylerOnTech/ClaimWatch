@@ -1,0 +1,51 @@
+version: 2
+
+seeds:
+  - name: ref_coverage_types
+    description: >
+      Coverage type reference: product, display name, group, and whether a
+      per-occurrence limit is modeled. Also read by the Python generator.
+    columns:
+      - name: coverage_code
+        description: Coverage type code.
+        data_tests: [unique, not_null]
+      - name: product_code
+        description: Product the coverage is sold on.
+        data_tests: [not_null]
+      - name: coverage_name
+        description: Display name of the coverage.
+      - name: coverage_group
+        description: 'Coverage grouping: LIABILITY, FIRST_PARTY_INJURY, PHYSICAL_DAMAGE, or PROPERTY.'
+      - name: has_modeled_limit
+        description: False for collision and comprehensive (actual cash value).
+  - name: ref_loss_cause_coverage
+    description: >
+      Simplified compatibility between loss causes and coverages, by product.
+      A claim whose loss cause is not listed for its coverage violates DQ012.
+      This is a modeling assumption, not a statement of policy form language.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [product_code, loss_cause, coverage_code]
+    columns:
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: loss_cause
+        description: Cause of loss.
+      - name: coverage_code
+        description: Coverage that can respond to the loss cause.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('ref_coverage_types')
+                field: coverage_code
+  - name: ref_states
+    description: States in scope, with names and reporting regions.
+    columns:
+      - name: state_code
+        description: Two-letter state code.
+        data_tests: [unique, not_null]
+      - name: state_name
+        description: State name.
+      - name: region
+        description: Reporting region (MIDWEST, SOUTH, NORTHEAST).

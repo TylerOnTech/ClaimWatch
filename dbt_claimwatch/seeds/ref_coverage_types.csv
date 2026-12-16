@@ -1,0 +1,14 @@
+coverage_code,product_code,coverage_name,coverage_group,has_modeled_limit
+BI,PERSONAL_AUTO,Bodily Injury Liability,LIABILITY,true
+PD,PERSONAL_AUTO,Property Damage Liability,LIABILITY,true
+COLL,PERSONAL_AUTO,Collision,PHYSICAL_DAMAGE,false
+COMP,PERSONAL_AUTO,Comprehensive,PHYSICAL_DAMAGE,false
+UM,PERSONAL_AUTO,Uninsured Motorist,FIRST_PARTY_INJURY,true
+UIM,PERSONAL_AUTO,Underinsured Motorist,FIRST_PARTY_INJURY,true
+MED,PERSONAL_AUTO,Medical Payments,FIRST_PARTY_INJURY,true
+DWELL,HOMEOWNERS,Dwelling (Coverage A),PROPERTY,true
+OTHS,HOMEOWNERS,Other Structures (Coverage B),PROPERTY,true
+PERS,HOMEOWNERS,Personal Property (Coverage C),PROPERTY,true
+LOU,HOMEOWNERS,Loss of Use (Coverage D),PROPERTY,true
+PLIAB,HOMEOWNERS,Personal Liability (Coverage E),LIABILITY,true
+MEDO,HOMEOWNERS,Medical Payments to Others (Coverage F),LIABILITY,true

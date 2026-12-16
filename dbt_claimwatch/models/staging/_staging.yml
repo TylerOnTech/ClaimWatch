@@ -1,0 +1,428 @@
+version: 2
+
+# Staging models standardize names, types, and categorical values. They keep
+# every raw row (no filtering), so defective records stay traceable.
+#
+# Tests tagged `expected_source_defects` run at severity `warn`: they document
+# source-data problems that the synthetic sources contain on purpose and that
+# the data quality rules engine detects and quarantines. They report counts on
+# every run without failing the build. Strict (`error`) tests are applied to
+# the trusted fact, dimension, and mart models.
+
+models:
+  - name: stg_customers
+    description: >
+      Customer master records from the policy administration system, with
+      trimmed names, lower-cased email, and upper-cased state codes.
+      Grain: one row per extracted customer record.
+    config:
+      meta:
+        grain: one row per raw_customers record (source_record_id)
+    columns:
+      - name: customer_id
+        description: Customer natural key.
+        data_tests:
+          - not_null
+          - unique
+      - name: state_code
+        description: Two-letter state of residence, normalized to upper case.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('ref_states')
+                field: state_code
+      - name: first_name
+        description: First name (synthetic).
+      - name: last_name
+        description: Last name (synthetic).
+      - name: date_of_birth
+        description: Date of birth (synthetic).
+      - name: email
+        description: Contact email, lower-cased (synthetic, example.com domain).
+      - name: customer_since
+        description: Start of the customer relationship.
+      - name: source_record_id
+        description: Raw row identifier; traces back to raw_customers._source_record_id.
+        data_tests: [unique, not_null]
+      - name: batch_id
+        description: Monthly extract batch.
+      - name: extracted_at
+        description: Source extract timestamp.
+      - name: ingested_at
+        description: Warehouse load timestamp.
+
+      - name: phone
+        description: Phone number (synthetic).
+      - name: street_address
+        description: Street address (synthetic).
+      - name: city
+        description: City of the mailing address (synthetic).
+      - name: postal_code
+        description: Postal code (synthetic).
+      - name: source_system
+        description: Source system code.
+  - name: stg_policies
+    description: >
+      Policy terms from the policy administration system. Grain: one row per
+      extracted policy term record.
+    config:
+      meta:
+        grain: one row per raw_policies record (source_record_id)
+    columns:
+      - name: policy_id
+        description: Policy term natural key.
+        data_tests: [not_null, unique]
+      - name: customer_id
+        description: Named insured.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["PERSONAL_AUTO", "HOMEOWNERS"]
+      - name: effective_date
+        description: Term start (inclusive).
+        data_tests: [not_null]
+      - name: expiration_date
+        description: Term end (exclusive).
+        data_tests:
+          - not_null
+          - not_before:
+              arguments:
+                compare_column: effective_date
+      - name: term_months
+        description: Term length in months (6 or 12).
+      - name: written_premium
+        description: Written premium for the term, fixed-precision.
+      - name: source_record_id
+        description: Raw row identifier.
+        data_tests: [unique, not_null]
+      - name: policy_number
+        description: Policy number shown to policyholders.
+      - name: state_code
+        description: Two-letter state code.
+      - name: issued_at
+        description: Timestamp the payment was issued (UTC).
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: ingested_at
+        description: Timestamp the record was loaded into the raw dataset (UTC).
+
+  - name: stg_policy_coverages
+    description: >
+      Coverages written on each policy term, with modeled per-occurrence limits
+      and deductibles. Grain: one row per extracted coverage record.
+    config:
+      meta:
+        grain: one row per raw_policy_coverages record (source_record_id)
+    columns:
+      - name: coverage_id
+        description: Policy coverage natural key.
+        data_tests: [not_null, unique]
+      - name: policy_id
+        description: Owning policy term.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_policies')
+                field: policy_id
+      - name: coverage_code
+        description: Coverage type code.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('ref_coverage_types')
+                field: coverage_code
+      - name: limit_amount
+        description: Per-occurrence limit; null for collision and comprehensive (actual cash value, not modeled).
+      - name: deductible_amount
+        description: Deductible; null when not applicable.
+      - name: coverage_premium
+        description: Premium allocated to the coverage.
+      - name: source_record_id
+        description: Raw row identifier.
+        data_tests: [unique, not_null]
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: ingested_at
+        description: Timestamp the record was loaded into the raw dataset (UTC).
+
+  - name: stg_claims
+    description: >
+      Claim headers from claims management with normalized status and loss
+      cause codes. Defective and re-sent records are retained.
+      Grain: one row per extracted claim record; claim_id is not unique here.
+    config:
+      meta:
+        grain: one row per raw_claims record (source_record_id)
+    columns:
+      - name: source_record_id
+        description: Raw row identifier.
+        data_tests: [unique, not_null]
+      - name: claim_id
+        description: Claim natural key. Re-sent duplicates share a claim_id (rule DQ001).
+        data_tests:
+          - unique:
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: policy_id
+        description: Policy term the claim is filed under.
+        data_tests:
+          - not_null:
+              config: {severity: warn, tags: [expected_source_defects]}
+          - relationships:
+              arguments:
+                to: ref('stg_policies')
+                field: policy_id
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: coverage_id
+        description: Coverage the claim is filed under.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_policy_coverages')
+                field: coverage_id
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: adjuster_id
+        description: Assigned adjuster; null until assignment.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_adjusters')
+                field: adjuster_id
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: loss_cause
+        description: Cause of loss, normalized to upper snake case.
+      - name: loss_date
+        description: Date of loss.
+      - name: reported_date
+        description: First notice of loss date.
+        data_tests:
+          - not_before:
+              arguments:
+                compare_column: loss_date
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: closed_date
+        description: Date of final closure; null unless the claim is closed.
+        data_tests:
+          - not_before:
+              arguments:
+                compare_column: reported_date
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: claim_status
+        description: Current status, normalized (trimmed, upper-cased).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["REPORTED", "OPEN", "IN_REVIEW", "CLOSED", "REOPENED"]
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: loss_state_code
+        description: State where the loss occurred.
+      - name: source_system
+        description: Originating system (CLAIMS_MGMT).
+      - name: batch_id
+        description: Monthly extract batch.
+      - name: extracted_at
+        description: Source extract timestamp; orders re-sent records.
+
+      - name: claim_number
+        description: Claim number shown to policyholders.
+      - name: loss_description
+        description: Free-text loss description (synthetic).
+      - name: ingested_at
+        description: Timestamp the record was loaded into the raw dataset (UTC).
+  - name: stg_claim_payments
+    description: >
+      Payment, expense, recovery, and void transactions. Amounts are signed
+      NUMERIC; recoveries and voids are legitimately negative.
+      Grain: one row per extracted payment record; payment_id is not unique here.
+    config:
+      meta:
+        grain: one row per raw_claim_payments record (source_record_id)
+    columns:
+      - name: source_record_id
+        description: Raw row identifier.
+        data_tests: [unique, not_null]
+      - name: payment_id
+        description: Payment natural key. Re-sent duplicates share a payment_id (rule DQ002).
+        data_tests:
+          - unique:
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: claim_id
+        description: Claim the payment applies to.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_claims')
+                field: claim_id
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: payment_type
+        description: INDEMNITY, EXPENSE, SUBROGATION_RECOVERY, SALVAGE_RECOVERY, or VOID.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["INDEMNITY", "EXPENSE", "SUBROGATION_RECOVERY", "SALVAGE_RECOVERY", "VOID"]
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: cost_category
+        description: LOSS (indemnity, recoveries) or EXPENSE (allocated loss adjustment expense).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["LOSS", "EXPENSE"]
+      - name: amount
+        description: Signed transaction amount.
+      - name: payment_date
+        description: Issue or receipt date.
+      - name: original_payment_id
+        description: For VOID transactions, the payment being reversed.
+
+      - name: payee_type
+        description: 'Payee type: CLAIMANT, INSURED, VENDOR, ATTORNEY, or MEDICAL_PROVIDER.'
+      - name: payment_method
+        description: 'Payment method: CHECK or ACH.'
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: ingested_at
+        description: Timestamp the record was loaded into the raw dataset (UTC).
+  - name: stg_claim_reserve_transactions
+    description: >
+      Case reserve changes. Each amount is a signed change to the outstanding
+      case reserve. Grain: one row per extracted reserve transaction record.
+    config:
+      meta:
+        grain: one row per raw_claim_reserve_transactions record (source_record_id)
+    columns:
+      - name: source_record_id
+        description: Raw row identifier.
+        data_tests: [unique, not_null]
+      - name: reserve_transaction_id
+        description: Reserve transaction natural key.
+        data_tests:
+          - unique:
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: claim_id
+        description: Claim the reserve applies to.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_claims')
+                field: claim_id
+              config: {severity: warn, tags: [expected_source_defects]}
+      - name: transaction_type
+        description: INITIAL, INCREASE, DECREASE, CLOSE, or REOPEN.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["INITIAL", "INCREASE", "DECREASE", "CLOSE", "REOPEN"]
+      - name: amount
+        description: Signed change to the case reserve.
+      - name: transaction_ts
+        description: Timestamp of the change (UTC).
+      - name: transaction_date
+        description: UTC date of transaction_ts.
+
+      - name: reserve_category
+        description: LOSS or EXPENSE reserve.
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: ingested_at
+        description: Timestamp the record was loaded into the raw dataset (UTC).
+  - name: stg_claim_status_history
+    description: "Claim status change events. Grain: one row per extracted status event record."
+    config:
+      meta:
+        grain: one row per raw_claim_status_history record (source_record_id)
+    columns:
+      - name: source_record_id
+        description: Raw row identifier.
+        data_tests: [unique, not_null]
+      - name: status_history_id
+        description: Status event natural key.
+        data_tests: [unique, not_null]
+      - name: claim_id
+        description: Claim whose status changed.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_claims')
+                field: claim_id
+      - name: status
+        description: Status entered.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["REPORTED", "OPEN", "IN_REVIEW", "CLOSED", "REOPENED"]
+      - name: status_effective_ts
+        description: When the status took effect (UTC).
+      - name: changed_by
+        description: Adjuster ID or SYSTEM.
+
+      - name: status_effective_date
+        description: Date the status took effect.
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: ingested_at
+        description: Timestamp the record was loaded into the raw dataset (UTC).
+  - name: stg_adjusters
+    description: "Adjuster roster. Grain: one row per extracted adjuster record."
+    config:
+      meta:
+        grain: one row per raw_adjusters record (source_record_id)
+    columns:
+      - name: adjuster_id
+        description: Adjuster natural key.
+        data_tests: [unique, not_null]
+      - name: team
+        description: Handling team.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["AUTO_PHYSICAL_DAMAGE", "AUTO_INJURY", "PROPERTY", "LIABILITY"]
+      - name: authority_limit
+        description: Payment authority limit.
+      - name: is_active
+        description: Whether the adjuster is currently active.
+      - name: first_name
+        description: First name (synthetic).
+      - name: last_name
+        description: Last name (synthetic).
+      - name: home_state_code
+        description: State the adjuster is based in.
+      - name: hire_date
+        description: Adjuster hire date.
+      - name: source_system
+        description: Source system code.
+      - name: source_record_id
+        description: Source-system record identifier, unique per raw row.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: ingested_at
+        description: Timestamp the record was loaded into the raw dataset (UTC).

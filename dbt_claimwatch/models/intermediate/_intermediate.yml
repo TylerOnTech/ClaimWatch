@@ -1,0 +1,497 @@
+version: 2
+
+models:
+  - name: int_claim_lifecycle
+    description: >
+      Summarizes each claim's status event stream using LAG/LEAD over the
+      deduplicated history: first and last closure, reopen count (a REOPENED
+      event directly after CLOSED), and the latest status.
+    config:
+      meta:
+        grain: one row per claim_id in the status history
+    columns:
+      - name: claim_id
+        description: Claim natural key.
+        data_tests: [unique, not_null]
+      - name: reopen_count
+        description: Number of CLOSED -> REOPENED transitions.
+        data_tests: [non_negative]
+      - name: latest_status
+        description: Status of the most recent event.
+      - name: first_closed_ts
+        description: First CLOSED event timestamp.
+      - name: last_closed_ts
+        description: Most recent CLOSED event timestamp.
+
+      - name: status_event_count
+        description: Number of status history events for the claim.
+      - name: first_reported_ts
+        description: First REPORTED event timestamp.
+      - name: first_opened_ts
+        description: First OPEN event timestamp.
+      - name: close_event_count
+        description: Number of CLOSED events in the status history.
+      - name: was_reopened
+        description: Claim reopened at least once.
+      - name: latest_status_ts
+        description: Timestamp of the latest status event.
+  - name: int_policy_coverage_validation
+    description: >
+      Validates each claim record's policy and coverage references: policy
+      existence, coverage existence and ownership, loss date within the policy
+      term, and loss-cause compatibility with the coverage
+      (ref_loss_cause_coverage). Flags are null-safe and only evaluated when
+      their inputs are present, so one defect does not cascade into others.
+    config:
+      meta:
+        grain: one row per extracted claim record (source_record_id)
+    columns:
+      - name: source_record_id
+        description: Claim raw row identifier.
+        data_tests: [unique, not_null]
+      - name: is_policy_not_found
+        description: policy_id is populated but not in the policy extract (DQ005).
+      - name: is_invalid_coverage_reference
+        description: coverage_id is unknown, or belongs to a different policy (DQ007).
+      - name: is_loss_outside_policy_period
+        description: loss_date is before effective_date or on/after expiration_date (DQ008).
+      - name: is_incompatible_loss_cause
+        description: The loss cause cannot be paid under the coverage (DQ012).
+      - name: is_coverage_valid_for_claim
+        description: The coverage exists and belongs to the claim policy.
+      - name: coverage_limit_amount
+        description: Per-occurrence limit of the claimed coverage.
+
+      - name: claim_id
+        description: Claim natural key (CLM-nnnnnnnn).
+      - name: policy_id
+        description: Policy natural key.
+      - name: coverage_id
+        description: Policy coverage natural key.
+      - name: loss_cause
+        description: Cause of loss (e.g. COLLISION, HAIL, WATER_DAMAGE).
+      - name: loss_date
+        description: Date of loss.
+      - name: is_policy_found
+        description: Referenced policy exists in stg_policies.
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: policy_state_code
+        description: State the policy is written in.
+      - name: policy_effective_date
+        description: Policy term start date (inclusive).
+      - name: policy_expiration_date
+        description: Policy term end date (exclusive).
+      - name: is_coverage_found
+        description: Referenced coverage exists in stg_policy_coverages.
+      - name: coverage_policy_id
+        description: Policy the referenced coverage belongs to.
+      - name: coverage_code
+        description: Coverage code from ref_coverage_types (e.g. BI, PD, COLL, DWELL).
+      - name: coverage_deductible_amount
+        description: Deductible of the claim's coverage, USD.
+      - name: coverage_group
+        description: 'Coverage grouping: LIABILITY, FIRST_PARTY_INJURY, PHYSICAL_DAMAGE, or PROPERTY.'
+      - name: has_modeled_limit
+        description: False for coverages settled at actual cash value without a stated limit (COLL, COMP).
+      - name: is_cause_compatible
+        description: Loss cause is compatible with the coverage per ref_loss_cause_coverage.
+  - name: int_claims_validated
+    description: >
+      All extracted claim records with every claim-level data quality flag.
+      The earliest extract of each claim_id is the canonical record
+      (ROW_NUMBER by extracted_at); later extracts are duplicates (DQ001).
+      Reserve positions are pre-aggregated to claim grain before joining.
+    config:
+      meta:
+        grain: one row per extracted claim record (source_record_id)
+    columns:
+      - name: source_record_id
+        description: Claim raw row identifier.
+        data_tests: [unique, not_null]
+      - name: claim_record_rank
+        description: Order of this record among extracts of the same claim_id (1 = canonical).
+      - name: is_canonical_record
+        description: True for the first extract of each claim_id.
+      - name: reporting_lag_days
+        description: Days from loss_date to reported_date.
+      - name: settlement_days
+        description: Days from reported_date to closed_date, for CLOSED claims with valid dates only.
+      - name: outstanding_reserve_from_ledger
+        description: Sum of posted reserve changes for the claim (used by DQ020).
+      - name: missing_required_attributes
+        description: Space-separated list of required attributes that are null (DQ004).
+      - name: is_duplicate_claim_record
+        description: DQ001.
+      - name: is_missing_policy_reference
+        description: DQ003.
+      - name: is_missing_required_attribute
+        description: DQ004.
+      - name: is_adjuster_not_found
+        description: DQ006.
+      - name: is_reported_before_loss
+        description: DQ009.
+      - name: is_closed_before_reported
+        description: DQ010.
+      - name: is_invalid_claim_status
+        description: DQ011.
+      - name: is_closure_inconsistent
+        description: DQ017.
+      - name: is_open_claim_unassigned
+        description: DQ019.
+      - name: is_closed_with_outstanding_reserve
+        description: DQ020.
+      - name: is_late_reported
+        description: DQ021 (anomaly).
+      - name: is_status_history_mismatch
+        description: DQ024.
+      - name: claim_id
+        description: Claim natural key (CLM-nnnnnnnn).
+      - name: claim_number
+        description: Claim number shown to policyholders.
+      - name: policy_id
+        description: Policy natural key.
+      - name: coverage_id
+        description: Policy coverage natural key.
+      - name: adjuster_id
+        description: Adjuster natural key (ADJ-nnnn).
+      - name: loss_cause
+        description: Cause of loss (e.g. COLLISION, HAIL, WATER_DAMAGE).
+      - name: loss_date
+        description: Date of loss.
+      - name: reported_date
+        description: Date the claim was reported.
+      - name: closed_date
+        description: Date of the final closure; null for open claims.
+      - name: claim_status
+        description: 'Claim header status: REPORTED, OPEN, IN_REVIEW, CLOSED, or REOPENED.'
+      - name: loss_state_code
+        description: State where the loss occurred.
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: natural_key
+        description: Business key of the record (claim, payment, or reserve id).
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: policy_state_code
+        description: State the policy is written in.
+      - name: policy_effective_date
+        description: Policy term start date (inclusive).
+      - name: policy_expiration_date
+        description: Policy term end date (exclusive).
+      - name: coverage_code
+        description: Coverage code from ref_coverage_types (e.g. BI, PD, COLL, DWELL).
+      - name: coverage_group
+        description: 'Coverage grouping: LIABILITY, FIRST_PARTY_INJURY, PHYSICAL_DAMAGE, or PROPERTY.'
+      - name: coverage_limit_amount
+        description: Per-occurrence limit of the claim's coverage, USD; null when no modeled limit.
+      - name: has_modeled_limit
+        description: False for coverages settled at actual cash value without a stated limit (COLL, COMP).
+      - name: is_coverage_valid_for_claim
+        description: Coverage exists and belongs to the claim's policy.
+      - name: is_policy_not_found
+        description: Policy reference is present but does not exist (DQ005).
+      - name: is_invalid_coverage_reference
+        description: Coverage missing or on a different policy (DQ007).
+      - name: is_loss_outside_policy_period
+        description: Loss date before effective or on/after expiration date (DQ008).
+      - name: is_incompatible_loss_cause
+        description: Loss cause incompatible with the coverage (DQ012).
+      - name: is_adjuster_found
+        description: Referenced adjuster exists in stg_adjusters.
+      - name: history_latest_status
+        description: Latest status according to the status history.
+      - name: reopen_count
+        description: Number of REOPENED events.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "not is_canonical_record or claim_record_rank = 1"
+
+  - name: int_claim_payment_reconciliation
+    description: >
+      All extracted payment records with validation flags. Applies sign rules
+      that distinguish legitimate negatives (recoveries, voids that reverse an
+      earlier payment on the same claim) from invalid transactions, ranks
+      re-sent duplicates, and computes cumulative net loss paid per claim with
+      a window SUM to find the payment that first exceeds the coverage limit.
+    config:
+      meta:
+        grain: one row per extracted payment record (source_record_id)
+    columns:
+      - name: source_record_id
+        description: Payment raw row identifier.
+        data_tests: [unique, not_null]
+      - name: payment_record_rank
+        description: Order among extracts of the same payment_id (1 = first seen).
+      - name: invalid_payment_reason
+        description: Why the payment is invalid (null when valid).
+      - name: cumulative_net_loss_paid
+        description: Running net loss paid on the claim through this payment (valid, first-seen LOSS payments only).
+      - name: is_duplicate_payment_record
+        description: DQ002.
+      - name: is_invalid_payment
+        description: DQ013.
+      - name: is_orphaned_payment
+        description: DQ014.
+      - name: is_coverage_limit_exceeded
+        description: DQ018. Only the payment that crosses the limit is flagged.
+      - name: is_unusual_payment_amount
+        description: DQ022 (anomaly). Indemnity above mean + N standard deviations for its coverage.
+
+      - name: payment_id
+        description: Payment natural key.
+      - name: natural_key
+        description: Business key of the record (claim, payment, or reserve id).
+      - name: claim_id
+        description: Claim natural key (CLM-nnnnnnnn).
+      - name: policy_id
+        description: Policy natural key.
+      - name: payment_type
+        description: INDEMNITY, EXPENSE, SUBROGATION_RECOVERY, SALVAGE_RECOVERY, or VOID.
+      - name: cost_category
+        description: LOSS (indemnity and recoveries) or EXPENSE (adjusting expense, ALAE).
+      - name: amount
+        description: Signed transaction amount in USD (fixed-precision decimal).
+      - name: payment_date
+        description: Payment date.
+      - name: original_payment_id
+        description: Payment reversed by a VOID; null otherwise.
+      - name: payee_type
+        description: 'Payee type: CLAIMANT, INSURED, VENDOR, ATTORNEY, or MEDICAL_PROVIDER.'
+      - name: payment_method
+        description: 'Payment method: CHECK or ACH.'
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: coverage_code
+        description: Coverage code from ref_coverage_types (e.g. BI, PD, COLL, DWELL).
+      - name: coverage_limit_amount
+        description: Per-occurrence limit of the claim's coverage, USD; null when no modeled limit.
+  - name: int_claim_reserve_balances
+    description: >
+      All extracted reserve transactions with validation flags and the running
+      case reserve balance per claim. Only structurally valid, first-seen
+      transactions post to the ledger. LAG over the running balance identifies
+      the single transaction that overdraws the reserve (DQ016).
+    config:
+      meta:
+        grain: one row per extracted reserve transaction record (source_record_id)
+    columns:
+      - name: source_record_id
+        description: Reserve raw row identifier.
+        data_tests: [unique, not_null]
+      - name: running_reserve_balance
+        description: Outstanding case reserve after this transaction; null when not posted.
+      - name: prior_reserve_balance
+        description: Outstanding case reserve before this transaction.
+      - name: is_posted_to_ledger
+        description: Whether the transaction is included in the running balance.
+      - name: is_invalid_reserve_transaction
+        description: DQ023.
+      - name: is_duplicate_reserve_record
+        description: DQ025.
+      - name: is_orphaned_reserve_transaction
+        description: DQ015.
+      - name: is_negative_balance_transition
+        description: DQ016.
+
+      - name: reserve_transaction_id
+        description: Reserve transaction natural key.
+      - name: natural_key
+        description: Business key of the record (claim, payment, or reserve id).
+      - name: claim_id
+        description: Claim natural key (CLM-nnnnnnnn).
+      - name: policy_id
+        description: Policy natural key.
+      - name: transaction_type
+        description: INITIAL, INCREASE, DECREASE, CLOSE, or REOPEN.
+      - name: reserve_category
+        description: LOSS or EXPENSE reserve.
+      - name: amount
+        description: Signed transaction amount in USD (fixed-precision decimal).
+      - name: transaction_ts
+        description: Timestamp of the transaction (UTC).
+      - name: transaction_date
+        description: Date of the transaction.
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: reserve_record_rank
+        description: Row number within duplicate reserve ids; 1 is canonical.
+  - name: int_claim_data_quality_violations
+    description: >
+      Central exception log. One row per rule violation, generated from the
+      dq_rules() catalog over the validation models. Detection uses only the
+      source data and business rules; the synthetic defect manifest is never
+      read by dbt.
+    config:
+      meta:
+        grain: one row per (rule_id, source_table, source_record_id)
+    columns:
+      - name: exception_id
+        description: Surrogate key of rule_id, source_table, source_record_id.
+        data_tests: [unique, not_null]
+      - name: rule_id
+        description: Rule identifier (see dq_rule_catalog).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dq_rule_catalog')
+                field: rule_id
+      - name: severity
+        description: critical, high, medium, or low.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["critical", "high", "medium", "low"]
+      - name: rule_category
+        description: Data quality dimension.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["completeness", "uniqueness", "validity", "referential_integrity", "consistency", "timeliness", "financial_integrity"]
+      - name: rule_type
+        description: deterministic (business-rule violation) or anomaly (needs human review).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["deterministic", "anomaly"]
+      - name: is_quarantining
+        description: Severity is in var quarantine_severities.
+      - name: source_record_id
+        description: Raw row that violates the rule.
+        data_tests: [not_null]
+      - name: detected_at
+        description: Timestamp of the dbt run that detected the exception.
+
+      - name: rule_name
+        description: Short rule name.
+      - name: severity_rank
+        description: 'Sort key for severity: 1 critical, 2 high, 3 medium, 4 low.'
+      - name: source_table
+        description: Raw table the record came from.
+      - name: natural_key
+        description: Business key of the record (claim, payment, or reserve id).
+      - name: claim_id
+        description: Claim natural key (CLM-nnnnnnnn).
+      - name: policy_id
+        description: Policy natural key.
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: exception_description
+        description: Human-readable description of the exception including the observed value.
+      - name: observed_value
+        description: Value observed on the failing record.
+      - name: expected_condition
+        description: Condition the record must satisfy to pass the rule.
+      - name: recommended_action
+        description: Remediation guidance for the data steward.
+  - name: int_record_dispositions
+    description: >
+      One disposition per evaluated source record (claims, payments, reserve
+      transactions). Rolls exceptions up to the record (worst severity wins, so
+      a record with several exceptions counts once), then applies parent-claim
+      and financial-hold exclusions to transactions. reporting_status decides
+      what reaches the trusted facts.
+    config:
+      meta:
+        grain: one row per evaluated source record (source_table, source_record_id)
+    columns:
+      - name: source_record_id
+        description: Raw row identifier.
+        data_tests: [unique, not_null]
+      - name: record_disposition
+        description: quarantined, warning, or clean, from this record's own exceptions.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["quarantined", "warning", "clean"]
+      - name: reporting_status
+        description: record_disposition after parent-claim and financial-hold exclusions.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["quarantined", "warning", "clean", "excluded_parent_claim", "excluded_financial_hold"]
+      - name: is_reporting_eligible
+        description: True when reporting_status is clean or warning.
+      - name: is_ledger_blocking
+        description: The record has a quarantining exception from a non-uniqueness rule.
+      - name: exception_count
+        description: Number of rules this record violates.
+        data_tests: [non_negative]
+      - name: source_table
+        description: Raw table the record came from.
+      - name: natural_key
+        description: Business key of the record (claim, payment, or reserve id).
+      - name: claim_id
+        description: Claim natural key (CLM-nnnnnnnn).
+      - name: source_system
+        description: Source system code.
+      - name: batch_id
+        description: Source extract batch (BATCH-YYYY-MM) the record arrived in.
+      - name: extracted_at
+        description: Timestamp the source system extracted the record (UTC).
+      - name: critical_exception_count
+        description: Exceptions with severity critical.
+      - name: high_exception_count
+        description: Exceptions with severity high.
+      - name: medium_exception_count
+        description: Exceptions with severity medium.
+      - name: low_exception_count
+        description: Exceptions with severity low.
+      - name: worst_severity
+        description: Highest severity among the record's exceptions.
+
+  - name: int_claim_financials
+    description: >
+      Claim-level financial position from reporting-eligible transactions.
+      Payments and reserves are aggregated to claim grain separately and then
+      joined, so neither side multiplies the other. Claims on financial hold
+      report null amounts.
+    config:
+      meta:
+        grain: one row per canonical claim (claim_id)
+    columns:
+      - name: claim_id
+        description: Claim natural key.
+        data_tests: [unique, not_null]
+      - name: net_loss_paid
+        description: Indemnity plus recoveries and loss voids (both negative).
+      - name: net_expense_paid
+        description: Allocated loss adjustment expense paid, net of expense voids.
+      - name: outstanding_case_reserve
+        description: Sum of valid reserve changes (current case reserve).
+      - name: case_incurred_loss
+        description: net_loss_paid + outstanding_case_reserve. Excludes IBNR and expense.
+      - name: has_financial_hold
+        description: The claim has a quarantined (non-duplicate) payment or reserve transaction.
+      - name: payment_transaction_count
+        description: Payment transactions for the claim.
+      - name: reserve_transaction_count
+        description: Reserve transactions for the claim.
+      - name: gross_indemnity_paid
+        description: Indemnity payments before recoveries and voids, USD.
+      - name: recoveries_received
+        description: Subrogation and salvage recoveries, USD (negative).
+      - name: loss_payments_voided
+        description: Voids of loss payments, USD (negative).
+      - name: first_payment_date
+        description: Date of the first payment.
+      - name: last_payment_date
+        description: Date of the latest payment.
+      - name: last_reserve_change_ts
+        description: Timestamp of the latest reserve transaction.

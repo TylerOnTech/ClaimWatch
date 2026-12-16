@@ -1,0 +1,66 @@
+# ClaimWatch synthetic data configuration.
+#
+# Entity volumes are set per profile. Payments, reserve transactions, and status
+# history are not set directly: they are derived from each claim's simulated
+# lifecycle, so their volumes scale with the claim count.
+
+seed: 20240611
+history_start_date: "2023-01-01"
+as_of_date: "2025-12-31"
+
+profiles:
+  full:
+    customers: 10000
+    policies: 15000
+    claims: 25000
+    adjusters: 150
+  dev:
+    customers: 2000
+    policies: 3000
+    claims: 5000
+    adjusters: 40
+  ci:
+    customers: 400
+    policies: 600
+    claims: 1000
+    adjusters: 16
+
+# Relative weight of each state when assigning customer residence.
+state_weights:
+  IN: 0.16
+  OH: 0.14
+  IL: 0.12
+  MI: 0.10
+  PA: 0.10
+  TX: 0.12
+  GA: 0.07
+  NC: 0.07
+  MO: 0.06
+  WI: 0.06
+
+product_mix:
+  PERSONAL_AUTO: 0.6
+  HOMEOWNERS: 0.4
+
+# Fraction of eligible records in each table that receives each defect type.
+# Defects are injected into disjoint records so each injected record carries
+# exactly one known defect.
+defect_rates:
+  duplicate_claim_id: 0.003
+  missing_policy_reference: 0.002
+  missing_required_field: 0.003
+  nonexistent_policy_id: 0.002
+  nonexistent_adjuster_id: 0.002
+  invalid_coverage_reference: 0.002
+  loss_date_outside_policy_period: 0.003
+  reported_before_loss: 0.003
+  closed_before_reported: 0.002
+  invalid_claim_status: 0.002
+  incompatible_claim_coverage: 0.002
+  closure_inconsistency: 0.002
+  duplicate_payment_id: 0.004
+  invalid_payment: 0.004
+  orphaned_payment: 0.002
+  payment_exceeds_coverage_limit: 0.002
+  orphaned_reserve_transaction: 0.003
+  invalid_reserve_balance: 0.003

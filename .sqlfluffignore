@@ -1,0 +1,4 @@
+dbt_claimwatch/target/
+dbt_claimwatch/dbt_packages/
+dbt_claimwatch/macros/
+dbt_claimwatch/tests/generic/

@@ -1,0 +1,59 @@
+name: ci
+
+# Runs entirely on the runner: synthetic data, local DuckDB warehouse, no cloud
+# credentials and no cloud cost.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PROFILE: ci
+      CLAIMWATCH_DBT_TARGET: local
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: make install
+
+      - name: Lint (ruff, sqlfluff)
+        run: make lint
+
+      - name: Unit tests (pytest)
+        run: make test-python
+
+      - name: Generate data, load DuckDB, dbt build, evaluate detection
+        run: make demo PROFILE=ci
+
+      - name: Dashboard smoke tests against the built marts
+        run: .venv/bin/pytest tests/test_dashboard.py
+
+      - name: Upload evaluation and dbt artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: claimwatch-ci-results
+          path: |
+            data/generated/ci/evaluation/
+            data/generated/ci/manifest/
+            dbt_claimwatch/target/run_results.json
+            dbt_claimwatch/target/manifest.json
+          if-no-files-found: warn

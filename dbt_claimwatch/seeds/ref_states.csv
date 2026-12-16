@@ -1,0 +1,11 @@
+state_code,state_name,region
+IN,Indiana,MIDWEST
+OH,Ohio,MIDWEST
+IL,Illinois,MIDWEST
+MI,Michigan,MIDWEST
+PA,Pennsylvania,NORTHEAST
+TX,Texas,SOUTH
+GA,Georgia,SOUTH
+NC,North Carolina,SOUTH
+MO,Missouri,MIDWEST
+WI,Wisconsin,MIDWEST

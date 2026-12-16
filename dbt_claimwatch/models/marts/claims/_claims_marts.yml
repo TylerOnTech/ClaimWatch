@@ -1,0 +1,325 @@
+version: 2
+
+models:
+  - name: mart_claims_overview
+    description: >
+      Self-service claim listing for claims stakeholders: every reportable
+      claim with product, coverage, state, adjuster, lifecycle, and financial
+      attributes in one row.
+    config:
+      meta:
+        grain: one row per reportable claim (claim_id)
+        consumers: claims operations, claims leadership
+    data_tests:
+      - row_count_matches:
+          arguments:
+            compare_model: ref('fct_claims')
+    columns:
+      - name: claim_id
+        description: Claim natural key.
+        data_tests: [unique, not_null]
+      - name: product_name
+        description: Personal Auto or Homeowners.
+        data_tests: [not_null]
+      - name: coverage_name
+        description: Coverage the claim is paid under.
+        data_tests: [not_null]
+      - name: state_name
+        description: State of loss.
+        data_tests: [not_null]
+      - name: reported_month
+        description: First day of the reporting month.
+      - name: is_paid_claim
+        description: True when net loss paid is greater than zero.
+      - name: net_loss_paid
+        description: Net loss paid; null when the claim is on financial hold.
+        data_tests:
+          - sum_matches:
+              arguments:
+                compare_model: ref('fct_claims')
+                compare_column: net_loss_paid
+      - name: case_incurred_loss
+        description: Net loss paid plus outstanding case reserve.
+        data_tests:
+          - sum_matches:
+              arguments:
+                compare_model: ref('fct_claims')
+                compare_column: case_incurred_loss
+
+      - name: claim_number
+        description: Claim number shown to policyholders.
+      - name: policy_id
+        description: Policy natural key.
+      - name: policy_number
+        description: Policy number shown to policyholders.
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: coverage_code
+        description: Coverage code from ref_coverage_types (e.g. BI, PD, COLL, DWELL).
+      - name: coverage_group
+        description: 'Coverage grouping: LIABILITY, FIRST_PARTY_INJURY, PHYSICAL_DAMAGE, or PROPERTY.'
+      - name: coverage_limit_amount
+        description: Per-occurrence limit of the claim's coverage, USD; null when no modeled limit.
+      - name: coverage_deductible_amount
+        description: Deductible of the claim's coverage, USD.
+      - name: loss_cause
+        description: Cause of loss (e.g. COLLISION, HAIL, WATER_DAMAGE).
+      - name: state_code
+        description: Two-letter state code.
+      - name: region
+        description: Region of the state (MIDWEST, SOUTH, NORTHEAST).
+      - name: claim_status
+        description: 'Claim header status: REPORTED, OPEN, IN_REVIEW, CLOSED, or REOPENED.'
+      - name: is_open
+        description: Claim not CLOSED at the as-of date.
+      - name: is_closed
+        description: Claim CLOSED at the as-of date.
+      - name: was_reopened
+        description: Claim reopened at least once.
+      - name: reopen_count
+        description: Number of REOPENED events.
+      - name: loss_date
+        description: Date of loss.
+      - name: reported_date
+        description: Date the claim was reported.
+      - name: closed_date
+        description: Date of the final closure; null for open claims.
+      - name: reporting_lag_days
+        description: Days from loss date to reported date.
+      - name: settlement_days
+        description: Days from reported date to final close.
+      - name: open_claim_age_days
+        description: Days the claim has been open at the as-of date.
+      - name: adjuster_id
+        description: Adjuster natural key (ADJ-nnnn).
+      - name: adjuster_name
+        description: Adjuster display name (first and last name).
+      - name: adjuster_team
+        description: 'Adjuster team: AUTO_PHYSICAL_DAMAGE, AUTO_INJURY, PROPERTY, or LIABILITY.'
+      - name: has_financial_hold
+        description: True when a quarantined payment or reserve belongs to the claim; financial measures are null.
+      - name: gross_indemnity_paid
+        description: Indemnity payments before recoveries and voids, USD.
+      - name: recoveries_received
+        description: Subrogation and salvage recoveries, USD (negative).
+      - name: net_expense_paid
+        description: Adjusting expense (ALAE) net of voids, USD.
+      - name: outstanding_case_reserve
+        description: Case reserve balance at the as-of date (or month end), USD.
+      - name: data_quality_disposition
+        description: 'Record disposition: clean or warning (quarantined records are not in this model).'
+      - name: data_quality_warning_count
+        description: Medium or low exceptions on the record; the record is still reported.
+  - name: mart_claims_kpi_summary
+    description: >
+      Headline claims KPIs by product and state with ROLLUP rows for product
+      totals and the overall total. Use summary_level to pick the grain.
+    config:
+      meta:
+        grain: one row per (product_code, state_code) plus product and total rollups
+        consumers: claims leadership dashboard
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [product_code, state_code]
+    columns:
+      - name: summary_level
+        description: product_state, product, or total.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["product_state", "product", "total"]
+      - name: total_claims
+        description: Reportable claims.
+        data_tests: [not_null]
+      - name: closure_rate
+        description: Closed claims / total claims (inception to date).
+      - name: median_settlement_days
+        description: Median settlement duration; approximate on BigQuery.
+      - name: avg_case_incurred_severity
+        description: Case-incurred loss / claims with case-incurred loss > 0.
+      - name: avg_paid_claim_amount
+        description: Net loss paid / claims with net loss paid > 0.
+
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: state_code
+        description: Two-letter state code.
+      - name: open_claims
+        description: Claims not CLOSED at the as-of date.
+      - name: closed_claims
+        description: Claims whose status is CLOSED at the as-of date.
+      - name: reopened_claims
+        description: Claims reopened at least once.
+      - name: avg_reporting_lag_days
+        description: Average days from loss date to reported date.
+      - name: avg_settlement_days
+        description: Average days from reported date to final close, closed claims only.
+      - name: avg_open_claim_age_days
+        description: Average age in days of claims open at the as-of date, measured from reported date.
+      - name: claims_on_financial_hold
+        description: Reportable claims whose financial transactions include a quarantined record; financials excluded.
+      - name: gross_indemnity_paid
+        description: Indemnity payments before recoveries and voids, USD.
+      - name: recoveries_received
+        description: Subrogation and salvage recoveries, USD (negative).
+      - name: net_loss_paid
+        description: Indemnity less recoveries and voids, USD. Excludes expense.
+      - name: net_expense_paid
+        description: Adjusting expense (ALAE) net of voids, USD.
+      - name: outstanding_case_reserve
+        description: Case reserve balance at the as-of date (or month end), USD.
+      - name: case_incurred_loss
+        description: Net loss paid plus outstanding case reserve. Excludes IBNR and expense (ALAE).
+      - name: paid_claims
+        description: Claims with net loss paid greater than zero.
+      - name: claims_with_incurred_loss
+        description: Claims with case-incurred loss greater than zero.
+  - name: mart_claims_operations
+    description: >
+      Monthly claims operations trend by state and product: volume reported
+      and closed, open inventory, closure rate, reporting lag, and settlement
+      duration.
+    config:
+      meta:
+        grain: one row per (calendar_month, state_code, product_code)
+        consumers: claims operations
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [calendar_month, state_code, product_code]
+    columns:
+      - name: calendar_month
+        description: First day of the month.
+        data_tests: [not_null]
+      - name: claims_reported
+        description: Claims reported in the month.
+        data_tests:
+          - non_negative
+          - sum_matches:
+              arguments:
+                compare_model: ref('fct_claims')
+                compare_column: "1"
+      - name: claims_closed
+        description: Claims finally closed in the month.
+        data_tests: [non_negative]
+      - name: open_at_month_end
+        description: Claims reported by month end and not closed by month end.
+        data_tests: [non_negative]
+      - name: monthly_closure_rate
+        description: claims_closed / (open_at_month_start + claims_reported).
+
+      - name: state_code
+        description: Two-letter state code.
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: open_at_month_start
+        description: Claims open at the start of the month.
+      - name: avg_reporting_lag_days
+        description: Average days from loss date to reported date.
+      - name: avg_settlement_days
+        description: Average days from reported date to final close, closed claims only.
+      - name: median_settlement_days
+        description: Median days from reported date to final close, closed claims only.
+  - name: mart_claims_financials
+    description: >
+      Monthly paid and reserve activity and inception-to-date positions by
+      state, product, and coverage, built from the trusted transaction facts.
+    config:
+      meta:
+        grain: one row per (calendar_month, state_code, product_code, coverage_code)
+        consumers: accounting, claims leadership
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [calendar_month, state_code, product_code, coverage_code]
+    columns:
+      - name: net_loss_paid
+        description: Net loss paid in the month.
+        data_tests:
+          - sum_matches:
+              arguments:
+                compare_model: ref('fct_claim_payments')
+                compare_column: amount
+                compare_filter: "cost_category = 'LOSS'"
+      - name: net_expense_paid
+        description: Expense (ALAE) paid in the month.
+        data_tests:
+          - sum_matches:
+              arguments:
+                compare_model: ref('fct_claim_payments')
+                compare_column: amount
+                compare_filter: "cost_category = 'EXPENSE'"
+      - name: reserve_change
+        description: Net change in case reserves during the month.
+        data_tests:
+          - sum_matches:
+              arguments:
+                compare_model: ref('fct_claim_reserve_transactions')
+                compare_column: amount
+      - name: outstanding_case_reserve
+        description: Case reserve outstanding at month end.
+        data_tests: [non_negative]
+      - name: net_loss_paid_itd
+        description: Cumulative net loss paid through month end.
+      - name: case_incurred_loss_itd
+        description: Inception-to-date case-incurred loss at month end.
+
+      - name: calendar_month
+        description: First day of the calendar month.
+      - name: state_code
+        description: Two-letter state code.
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+      - name: coverage_code
+        description: Coverage code from ref_coverage_types (e.g. BI, PD, COLL, DWELL).
+      - name: gross_indemnity_paid
+        description: Indemnity payments before recoveries and voids, USD.
+      - name: recoveries_received
+        description: Subrogation and salvage recoveries, USD (negative).
+      - name: loss_payments_voided
+        description: Voids of loss payments, USD (negative).
+      - name: claims_with_payments
+        description: Claims with at least one payment transaction.
+  - name: mart_adjuster_performance
+    description: Adjuster workload and outcomes over reportable claims.
+    config:
+      meta:
+        grain: one row per adjuster (adjuster_id)
+        consumers: claims leadership
+    columns:
+      - name: adjuster_id
+        description: Adjuster natural key.
+        data_tests: [unique, not_null]
+      - name: assigned_claims
+        description: Reportable claims assigned to the adjuster.
+        data_tests:
+          - non_negative
+      - name: closure_rate
+        description: Closed claims / assigned claims.
+      - name: avg_open_claim_age_days
+        description: Average age of the adjuster's open claims.
+      - name: adjuster_name
+        description: Adjuster display name (first and last name).
+      - name: team
+        description: 'Adjuster team: AUTO_PHYSICAL_DAMAGE, AUTO_INJURY, PROPERTY, or LIABILITY.'
+      - name: home_state_code
+        description: State the adjuster is based in.
+      - name: is_active
+        description: Adjuster currently active.
+      - name: open_claims
+        description: Claims not CLOSED at the as-of date.
+      - name: closed_claims
+        description: Claims whose status is CLOSED at the as-of date.
+      - name: reopened_claims
+        description: Claims reopened at least once.
+      - name: avg_settlement_days
+        description: Average days from reported date to final close, closed claims only.
+      - name: median_settlement_days
+        description: Median days from reported date to final close, closed claims only.
+      - name: net_loss_paid
+        description: Indemnity less recoveries and voids, USD. Excludes expense.
+      - name: outstanding_case_reserve
+        description: Case reserve balance at the as-of date (or month end), USD.
+      - name: case_incurred_loss
+        description: Net loss paid plus outstanding case reserve. Excludes IBNR and expense (ALAE).
